@@ -1826,6 +1826,25 @@ public class CodeEditorPane extends TextEditorPane {
         event.consume();
     }
 
+    @Override
+    protected boolean tryExpandLiveTemplate() {
+        int caret = getCaretPosition();
+        if (codeEditorClosed || providerLifetime.isCancellationRequested() || completionReplacementStart < 0
+            || completionReplacementStart > caret || caret != completionPrefixEnd)
+            return false;
+
+        String typed = getText(completionReplacementStart, caret);
+        CompletionItem template = completionCandidates.stream()
+            .filter(item -> item.kind() == CompletionItem.Kind.TEMPLATE && item.insertText().equals(typed))
+            .findFirst()
+            .orElse(null);
+        if (template == null)
+            return false;
+
+        acceptCompletion(template);
+        return true;
+    }
+
     private void handleCompletionPopupKey(KeyEvent event) {
         if (event.isConsumed())
             return;
@@ -1833,6 +1852,11 @@ public class CodeEditorPane extends TextEditorPane {
         boolean plainTab = event.getCode() == KeyCode.TAB
             && !event.isShiftDown() && !event.isControlDown()
             && !event.isAltDown() && !event.isMetaDown();
+
+        if (plainTab && getSelection().getLength() == 0 && tryExpandLiveTemplate()) {
+            event.consume();
+            return;
+        }
 
         if (event.getCode() == KeyCode.LEFT || event.getCode() == KeyCode.RIGHT || plainTab) {
             KeyEvent editorEvent = event.copyFor(this, this);
@@ -2001,9 +2025,12 @@ public class CodeEditorPane extends TextEditorPane {
         }
 
         CompletionItem selected = listView.getSelectionModel().getSelectedItem();
-        if (selected == null)
-            return;
+        if (selected != null) {
+            acceptCompletion(selected);
+        }
+    }
 
+    private void acceptCompletion(CompletionItem selected) {
         int caret = getCaretPosition();
         if (completionReplacementStart < 0 || completionReplacementStart > caret || caret != completionPrefixEnd
             || getSelection().getLength() != 0) {

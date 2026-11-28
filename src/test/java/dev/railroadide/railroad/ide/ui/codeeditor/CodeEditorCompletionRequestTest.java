@@ -458,6 +458,80 @@ public class CodeEditorCompletionRequestTest {
     }
 
     @Test
+    public void tabExpandsATemplateWhoseKeyWasTypedInFull() throws Exception {
+        String prefix = "class Example { void run() { ";
+        String suffix = " } }";
+        try (Fixture fixture = openJava(prefix + suffix, prefix.length(), "s")) {
+            TestEditor editor = fixture.editor;
+            onFx(() -> {
+                editor.insertText(editor.getCaretPosition(), "out");
+                RRListView<CompletionItem> list = editor.activeCompletionList.get();
+                assertNotNull(list);
+                list.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.TAB, false, false, false, false));
+                assertEquals(prefix + "System.out.println();" + suffix, editor.getText());
+                assertEquals(prefix.length() + "System.out.println(".length(), editor.getCaretPosition());
+                assertNull(editor.activeCompletionPopup.get());
+                return null;
+            });
+        }
+    }
+
+    @Test
+    public void tabExpandsAPostfixTemplateOverItsReceiver() throws Exception {
+        String prefix = "class Item { } class Example { void run(Item item) { item";
+        String suffix = " } }";
+        try (Fixture fixture = openJava(prefix + suffix, prefix.length(), ".")) {
+            TestEditor editor = fixture.editor;
+            onFx(() -> {
+                editor.insertText(editor.getCaretPosition(), "sout");
+                editor.press(KeyCode.TAB, false);
+                String statement = "System.out.println(item);";
+                int receiver = prefix.length() - "item".length();
+                assertEquals(prefix.substring(0, receiver) + statement + suffix, editor.getText());
+                assertEquals(receiver + statement.length(), editor.getCaretPosition());
+                return null;
+            });
+        }
+    }
+
+    @Test
+    public void tabIndentsWhenTheTypedWordIsOnlyAPrefixOfATemplateKey() throws Exception {
+        String prefix = "class Example { void run() { ";
+        String suffix = " } }";
+        try (Fixture fixture = openJava(prefix + suffix, prefix.length(), "s")) {
+            TestEditor editor = fixture.editor;
+            onFx(() -> {
+                editor.insertText(editor.getCaretPosition(), "ou");
+                RRListView<CompletionItem> list = editor.activeCompletionList.get();
+                assertNotNull(list);
+                list.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.TAB, false, false, false, false));
+                assertTrue(editor.getText().startsWith(prefix + "sou"), editor.getText());
+                assertFalse(editor.getText().contains("System.out"), editor.getText());
+                assertTrue(editor.getText().length() > (prefix + "sou" + suffix).length(), editor.getText());
+                assertNull(editor.activeCompletionPopup.get());
+                return null;
+            });
+        }
+    }
+
+    private Fixture openJava(String source, int triggerAt, String typed) throws Exception {
+        Fixture fixture = open(context -> {
+            String text = ((TextDocumentSnapshot) context.documentSnapshot()).text();
+            return new FeatureResult<>(context,
+                JavaSemanticCompletionEngine.compute(text, triggerAt, null, context::checkActive));
+        }, source, typed::equals);
+        onFx(() -> {
+            fixture.editor.moveTo(triggerAt);
+            fixture.editor.insertText(triggerAt, typed);
+            return null;
+        });
+
+        assertNotNull(fixture.provider.requests.poll(10, TimeUnit.SECONDS));
+        awaitRequests(fixture.editor.featureRequests);
+        return fixture;
+    }
+
+    @Test
     public void horizontalArrowsMoveTheCaretFromAutomaticAndManualCompletion() throws Exception {
         try (Fixture fixture = open(context -> new FeatureResult<>(context, new CompletionResult(5, List.of(
             new CompletionItem("leaf", "leaf"), new CompletionItem("length", "length")))), "this", "."::equals)) {

@@ -922,6 +922,11 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
         return true;
     }
 
+    /**
+     * Expands a live template whose key was typed before the caret, when Tab is pressed without a selection.
+     *
+     * @return whether a template was expanded, in which case Tab does not indent
+     */
     protected boolean tryExpandLiveTemplate() {
         return false;
     }
