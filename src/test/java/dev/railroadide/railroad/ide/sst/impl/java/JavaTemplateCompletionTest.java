@@ -1,0 +1,113 @@
+package dev.railroadide.railroad.ide.sst.impl.java;
+
+import dev.railroadide.railroad.ide.completion.CompletionItem;
+import dev.railroadide.railroad.ide.completion.CompletionResult;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+public class JavaTemplateCompletionTest {
+    @Test
+    public void suggestsTemplatesAtTheStartOfAStatement() {
+        assertTemplate("class Example { void run() { so| } }", "so", "sout");
+        assertTemplate("class Example { void run() { sout| } }", "sout", "sout");
+        assertTemplate("class Example { void run(boolean ready) { if (ready) sout| } }", "sout", "sout");
+        assertTemplate("class Example { void run() { int value = 0; serr| } }", "serr", "serr");
+    }
+
+    @Test
+    public void expandsSoutToAPrintStatementWithTheCaretInsideTheParentheses() {
+        CompletionItem sout = template(complete("class Example { void run() { sout| } }"), "sout");
+        assertNotNull(sout);
+        assertEquals(CompletionItem.Kind.TEMPLATE, sout.kind());
+        assertNotNull(sout.template());
+        assertEquals("System.out.println();", sout.template().text());
+        assertEquals("System.out.println(".length(), sout.template().caretOffset());
+    }
+
+    @Test
+    public void doesNotSuggestTemplatesOutsideStatementPositions() {
+        for (String source : List.of(
+            "class Example { sout| }",
+            "sout|",
+            "class Example { void run() { use(sout|); } }",
+            "class Example { void run() { int value = sout|; } }",
+            "class Example { void run() { this.sout| } }",
+            "class Example { void run() { // sout|\n } }",
+            "class Example { void run() { String value = \"sout|\"; } }")) {
+            assertNull(template(complete(source), "sout"), source);
+        }
+    }
+
+    @Test
+    public void returnsTemplatesAlongsideMatchingKeywords() {
+        CompletionResult result = complete("class Example { void run() { s| } }");
+        assertNotNull(result);
+        assertNotNull(template(result, "sout"));
+        assertTrue(result.items().contains(CompletionItem.keyword("switch")));
+    }
+
+    @Test
+    public void wrapsAStatementReceiverInAPostfixTemplate() {
+        assertPostfix("class Item { } class Example { void run(Item item) { ^item.| } }", "item");
+        assertPostfix("class Example { void run() { ^this.| } }", "this");
+        assertPostfix("class Item { Item next() { return this; } } class Example { void run(Item item) { "
+            + "^item.next().| } }", "item.next()");
+        assertPostfix("class Item { } class Example { void run(Item item) {\n    ^item\n        .| } }", "item");
+    }
+
+    @Test
+    public void postfixTemplatesReplaceFromTheReceiverAndPlaceTheCaretAfterTheStatement() {
+        String source = "class Item { } class Example { void run(Item item) { item.| } }";
+        CompletionItem sout = template(complete(source), "sout");
+        assertNotNull(sout);
+        assertNotNull(sout.template());
+        assertEquals(source.indexOf("item."), sout.template().replacementStart());
+        assertEquals("System.out.println(item);", sout.template().text());
+        assertEquals(sout.template().text().length(), sout.template().caretOffset());
+    }
+
+    @Test
+    public void doesNotOfferPostfixTemplatesOutsideStatementsOrOnTypes() {
+        for (String source : List.of(
+            "class Item { } class Example { void run(Item item) { use(item.|); } }",
+            "class Item { } class Example { void run(Item item) { Object value = item.|; } }",
+            "class Item { Item next() { return this; } } class Example { void run(Item item) { "
+                + "item.next(item.|); } }",
+            "class Example { static void helper() { } void run() { Example.| } }")) {
+            assertNull(template(complete(source), "sout"), source);
+        }
+    }
+
+    private static void assertPostfix(String source, String expression) {
+        CompletionItem sout = template(complete(source.replace("^", "")), "sout");
+        assertNotNull(sout, source);
+        assertNotNull(sout.template(), source);
+        assertEquals(source.indexOf('^'), sout.template().replacementStart(), source);
+        assertEquals("System.out.println(" + expression + ");", sout.template().text(), source);
+    }
+
+    private static void assertTemplate(String source, String prefix, String abbreviation) {
+        CompletionResult result = complete(source);
+        assertNotNull(result, source);
+        assertEquals(source.indexOf('|') - prefix.length(), result.replacementStart(), source);
+        assertNotNull(template(result, abbreviation), source);
+    }
+
+    private static CompletionItem template(CompletionResult result, String abbreviation) {
+        if (result == null)
+            return null;
+
+        return result.items().stream()
+            .filter(item -> item.kind() == CompletionItem.Kind.TEMPLATE && item.insertText().equals(abbreviation))
+            .findFirst()
+            .orElse(null);
+    }
+
+    private static CompletionResult complete(String source) {
+        int caret = source.indexOf('|');
+        return JavaSemanticCompletionEngine.compute(source.replace("|", ""), caret - 1, null);
+    }
+}

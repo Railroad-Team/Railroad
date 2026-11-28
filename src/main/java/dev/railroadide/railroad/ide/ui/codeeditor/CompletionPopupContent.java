@@ -110,6 +110,7 @@ public final class CompletionPopupContent extends VBox {
                 case TYPE -> FontAwesomeSolid.CUBE;
                 case TEXT, KEYWORD -> FontAwesomeSolid.FONT;
                 case OVERRIDE -> FontAwesomeSolid.ARROW_UP;
+                case TEMPLATE -> FontAwesomeSolid.BOLT;
             });
 
             tile.getStyleClass().setAll("completion-symbol",

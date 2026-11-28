@@ -1830,7 +1830,11 @@ public class CodeEditorPane extends TextEditorPane {
         if (event.isConsumed())
             return;
 
-        if (event.getCode() == KeyCode.LEFT || event.getCode() == KeyCode.RIGHT) {
+        boolean plainTab = event.getCode() == KeyCode.TAB
+            && !event.isShiftDown() && !event.isControlDown()
+            && !event.isAltDown() && !event.isMetaDown();
+
+        if (event.getCode() == KeyCode.LEFT || event.getCode() == KeyCode.RIGHT || plainTab) {
             KeyEvent editorEvent = event.copyFor(this, this);
             event.consume();
             hideAutoComplete();
@@ -2010,7 +2014,9 @@ public class CodeEditorPane extends TextEditorPane {
         int start = completionReplacementStart;
         hideAutoComplete();
         if (selected.template() != null) {
-            insertTemplateCompletion(selected.template(), start, caret);
+            int templateStart = selected.template().replacementStart();
+            insertTemplateCompletion(selected.template(), templateStart < 0 ? start : Math.min(templateStart, start),
+                caret);
         } else if (selected.kind() == CompletionItem.Kind.METHOD) {
             insertMethodCompletion(selected, start, caret);
         } else {
@@ -2054,8 +2060,10 @@ public class CodeEditorPane extends TextEditorPane {
             wordEnd += Character.charCount(line.codePointAt(wordEnd));
         }
 
-        int indentEnd = skipHorizontalWhitespace(line, 0);
-        String lineIndent = line.substring(0, Math.min(indentEnd, column - (caret - start)));
+        Position startPosition = offsetToPosition(start, Bias.Forward);
+        String startLine = getParagraph(startPosition.getMajor()).getText();
+        String lineIndent = startLine.substring(0,
+            Math.min(skipHorizontalWhitespace(startLine, 0), startPosition.getMinor()));
         String unit = indentationUnit();
         String text = expandTemplate(template.text(), lineIndent, unit);
         int caretOffset = expandTemplate(template.text().substring(0, template.caretOffset()), lineIndent, unit)

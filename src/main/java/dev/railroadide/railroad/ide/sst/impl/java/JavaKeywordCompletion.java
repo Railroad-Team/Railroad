@@ -45,21 +45,51 @@ public final class JavaKeywordCompletion {
      * @return keyword suggestions, or {@code null} when there are none
      */
     public static @Nullable CompletionResult complete(SyntaxTree tree, @Nullable SyntaxNode node, int triggerAt) {
-        if (!(node instanceof SyntaxToken token) || JavaSemanticAnalyzer.isTriviaToken(token))
+        SyntaxToken token = unqualifiedNameToken(tree, node, triggerAt);
+        if (token == null)
             return null;
 
-        String text = tree.documentSnapshot().text();
-        int start = token.start();
-        String prefix = text.substring(start, triggerAt + 1);
-        if (prefix.isEmpty() || !Character.isJavaIdentifierStart(prefix.codePointAt(0))
-            || !prefix.codePoints().allMatch(Character::isJavaIdentifierPart) || afterQualifier(text, start))
-            return null;
-
+        String prefix = tree.documentSnapshot().text().substring(token.start(), triggerAt + 1);
         List<CompletionItem> items = keywordsAt(token).stream()
             .filter(word -> !word.equals(token.text()) && NameMatcher.matches(prefix, word))
             .map(CompletionItem::keyword)
             .toList();
-        return items.isEmpty() ? null : new CompletionResult(start, items);
+        return items.isEmpty() ? null : new CompletionResult(token.start(), items);
+    }
+
+    /**
+     * Finds the unqualified identifier being typed at a completion trigger.
+     *
+     * @param tree parsed source
+     * @param node syntax node at the trigger offset
+     * @param triggerAt offset of the triggering character
+     * @return the identifier token, or {@code null} inside trivia, after a qualifier or for a non-identifier prefix
+     */
+    public static @Nullable SyntaxToken unqualifiedNameToken(
+        SyntaxTree tree,
+        @Nullable SyntaxNode node,
+        int triggerAt
+    ) {
+        if (!(node instanceof SyntaxToken token) || JavaSemanticAnalyzer.isTriviaToken(token))
+            return null;
+
+        String text = tree.documentSnapshot().text();
+        String prefix = text.substring(token.start(), triggerAt + 1);
+        if (prefix.isEmpty() || !Character.isJavaIdentifierStart(prefix.codePointAt(0))
+            || !prefix.codePoints().allMatch(Character::isJavaIdentifierPart) || afterQualifier(text, token.start()))
+            return null;
+
+        return token;
+    }
+
+    /**
+     * Returns whether a token begins a statement, where statement keywords are valid.
+     *
+     * @param token identifier token returned by {@link #unqualifiedNameToken}
+     * @return whether the token is the first token of a statement
+     */
+    public static boolean isStatementStart(SyntaxToken token) {
+        return keywordsAt(token) == STATEMENTS;
     }
 
     private static List<String> keywordsAt(SyntaxToken token) {
@@ -98,7 +128,13 @@ public final class JavaKeywordCompletion {
             || text.charAt(previous) == ':' && previous > 0 && text.charAt(previous - 1) == ':');
     }
 
-    private static @Nullable SyntaxToken firstCodeToken(SyntaxNode node) {
+    /**
+     * Finds the first token of a node that is not trivia.
+     *
+     * @param node node to search
+     * @return the first code token, or {@code null} when the node has none
+     */
+    public static @Nullable SyntaxToken firstCodeToken(SyntaxNode node) {
         if (node.width() == 0)
             return null;
 

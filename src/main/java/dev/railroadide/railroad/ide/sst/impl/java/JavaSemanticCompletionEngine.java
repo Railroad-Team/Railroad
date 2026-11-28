@@ -112,7 +112,8 @@ public final class JavaSemanticCompletionEngine {
             CompletionResult unqualified = completeUnqualified(tree, document, token, triggerAt, projectIndex);
             CompletionResult types = JavaTypeCompletion.complete(tree, triggerAt, projectIndex, activityCheck);
             CompletionResult keywords = JavaKeywordCompletion.complete(tree, token, triggerAt);
-            return merge(overrides, merge(unqualified, merge(types, keywords)));
+            CompletionResult templates = JavaTemplateCompletion.complete(tree, token, triggerAt);
+            return merge(overrides, merge(unqualified, merge(types, merge(keywords, templates))));
         }
 
         CompletionResult qualifiedType = JavaTypeCompletion.completeQualifiedType(tree, triggerAt, projectIndex,
@@ -131,11 +132,13 @@ public final class JavaSemanticCompletionEngine {
         String currentPackage = lookup.currentPackageName(tree.root());
         Map<String, CompletionItem> itemsByKey = new LinkedHashMap<>();
         Set<String> visited = new LinkedHashSet<>();
+        boolean instanceReceiver = true;
         if (analysis.receiverBounds().isEmpty()) {
             CompletionTarget target = completionTargetForReceiver(receiver, access, model, projectIndex);
             if (target == null || target.ownerQualifiedName() == null || target.ownerQualifiedName().isBlank())
                 return null;
 
+            instanceReceiver = !target.staticContext();
             collectMembersRecursive(rules, projectIndex, target.ownerQualifiedName(), target.staticContext(),
                 currentPackage, itemsByKey, visited);
             if (target.staticContext()) {
@@ -150,12 +153,15 @@ public final class JavaSemanticCompletionEngine {
             }
         }
 
-        if (itemsByKey.isEmpty())
+        List<CompletionItem> postfix = instanceReceiver
+            ? JavaTemplateCompletion.completePostfix(tree, access, receiver, visited, triggerAt)
+            : List.of();
+        if (itemsByKey.isEmpty() && postfix.isEmpty())
             return null;
 
-        List<CompletionItem> items = itemsByKey.values().stream()
-            .sorted(Comparator.comparing(CompletionItem::displayText, String.CASE_INSENSITIVE_ORDER))
-            .toList();
+        List<CompletionItem> items = new ArrayList<>(itemsByKey.values());
+        items.sort(Comparator.comparing(CompletionItem::displayText, String.CASE_INSENSITIVE_ORDER));
+        items.addAll(postfix);
         return new CompletionResult(triggerAt + 1, items);
     }
 

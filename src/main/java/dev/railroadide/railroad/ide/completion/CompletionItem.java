@@ -54,7 +54,11 @@ public record CompletionItem(
         /**
          * An inherited method inserted as an overriding declaration.
          */
-        OVERRIDE
+        OVERRIDE,
+        /**
+         * A live template expanded from its abbreviation.
+         */
+        TEMPLATE
     }
 
     /**
@@ -66,25 +70,44 @@ public record CompletionItem(
      * @param text template text using LF line separators
      * @param caretOffset offset within {@code text} at which the caret is placed after insertion
      * @param insertions further text inserted before the replacement, such as imports, in ascending offset order
+     * @param replacementStart UTF-16 offset in the requested document at which the replaced text begins, at or before
+     *            the completion's replacement start, or {@code -1} to replace from the completion's replacement start
      */
-    public record Template(String text, int caretOffset, List<Insertion> insertions) {
+    public record Template(String text, int caretOffset, List<Insertion> insertions, int replacementStart) {
         /**
-         * Validates the caret offset and the order of the additional insertions.
+         * Validates the caret offset, the replacement start and the order of the additional insertions.
          *
          * @param text template text using LF line separators
          * @param caretOffset offset within {@code text} at which the caret is placed after insertion
          * @param insertions further text inserted before the replacement, in ascending offset order
-         * @throws IllegalArgumentException if the caret lies outside the text or insertions share or reverse offsets
+         * @param replacementStart UTF-16 offset at which the replaced text begins, or {@code -1} for the completion's
+         *            replacement start
+         * @throws IllegalArgumentException if the caret lies outside the text, the replacement start is below
+         *             {@code -1} or insertions share or reverse offsets
          */
         public Template {
             if (caretOffset < 0 || caretOffset > text.length())
                 throw new IllegalArgumentException("Template caret offset is outside the text");
+
+            if (replacementStart < -1)
+                throw new IllegalArgumentException("Template replacement start must not be below -1");
 
             insertions = List.copyOf(insertions);
             for (int index = 1; index < insertions.size(); index++) {
                 if (insertions.get(index).offset() <= insertions.get(index - 1).offset())
                     throw new IllegalArgumentException("Template insertions must have ascending offsets");
             }
+        }
+
+        /**
+         * Creates a template that replaces from the completion's replacement start.
+         *
+         * @param text template text using LF line separators
+         * @param caretOffset offset within {@code text} at which the caret is placed after insertion
+         * @param insertions further text inserted before the replacement, in ascending offset order
+         */
+        public Template(String text, int caretOffset, List<Insertion> insertions) {
+            this(text, caretOffset, insertions, -1);
         }
 
         /**
@@ -206,6 +229,18 @@ public record CompletionItem(
     public static CompletionItem override(String name, String parameters, String declaringType, Template template) {
         return new CompletionItem(name, name, "(" + parameters + ")", declaringType, Kind.OVERRIDE,
             !parameters.isBlank(), false, template);
+    }
+
+    /**
+     * Creates a suggestion that expands a live template abbreviation.
+     *
+     * @param abbreviation abbreviation matched against the typed prefix
+     * @param description summary of the expansion displayed beside the abbreviation
+     * @param template text inserted in place of the abbreviation
+     * @return a template suggestion
+     */
+    public static CompletionItem template(String abbreviation, String description, Template template) {
+        return new CompletionItem(abbreviation, abbreviation, "", description, Kind.TEMPLATE, false, false, template);
     }
 
     /**

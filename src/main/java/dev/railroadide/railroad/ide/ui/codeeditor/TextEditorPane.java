@@ -46,7 +46,6 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import javafx.beans.InvalidationListener;
-import org.fxmisc.richtext.model.TwoDimensional;
 import java.util.Collection;
 import org.fxmisc.richtext.MultiChangeBuilder;
 
@@ -840,7 +839,6 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
         caretPositionProperty().addListener((_, _, _) -> tabIndentation = null);
 
         addEventFilter(KeyEvent.KEY_PRESSED, event -> {
-            // Skip if any modifier keys are pressed to allow for shortcuts like Ctrl+Tab, Alt+Tab, etc.
             if (event.isControlDown() || event.isAltDown() || event.isMetaDown())
                 return;
 
@@ -854,6 +852,9 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
 
             if (event.getCode() == KeyCode.TAB) {
                 event.consume();
+
+                if (!event.isShiftDown() && isEditable() && getSelection().getLength() == 0 && tryExpandLiveTemplate())
+                    return;
 
                 if (event.isShiftDown()) {
                     int indentWidth = Math.max(1, Settings.INDENT_WIDTH.getOrDefaultValue());
@@ -919,6 +920,10 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
 
         deleteText(caret - spacesToDelete, caret);
         return true;
+    }
+
+    protected boolean tryExpandLiveTemplate() {
+        return false;
     }
 
     private void applyEditorStyles() {
