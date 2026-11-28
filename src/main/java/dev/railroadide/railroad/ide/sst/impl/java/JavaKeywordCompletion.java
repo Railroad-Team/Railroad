@@ -92,6 +92,16 @@ public final class JavaKeywordCompletion {
         return keywordsAt(token) == STATEMENTS;
     }
 
+    /**
+     * Returns whether a token begins a member declaration in a type body, where member keywords are valid.
+     *
+     * @param token identifier token returned by {@link #unqualifiedNameToken}
+     * @return whether the token is the first token of a member declaration
+     */
+    public static boolean isMemberStart(SyntaxToken token) {
+        return keywordsAt(token) == MEMBERS;
+    }
+
     private static List<String> keywordsAt(SyntaxToken token) {
         SyntaxNode usage = token.parent().orElse(null);
         boolean expression = usage != null && usage.kind().equals(JavaSyntaxKinds.NAME_EXPRESSION);

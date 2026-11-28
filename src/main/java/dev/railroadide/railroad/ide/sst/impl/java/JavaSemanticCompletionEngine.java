@@ -136,7 +136,7 @@ public final class JavaSemanticCompletionEngine {
         if (analysis.receiverBounds().isEmpty()) {
             CompletionTarget target = completionTargetForReceiver(receiver, access, model, projectIndex);
             if (target == null || target.ownerQualifiedName() == null || target.ownerQualifiedName().isBlank())
-                return null;
+                return completePrimitivePostfix(tree, model, access, receiver, triggerAt);
 
             instanceReceiver = !target.staticContext();
             collectMembersRecursive(rules, projectIndex, target.ownerQualifiedName(), target.staticContext(),
@@ -163,6 +163,22 @@ public final class JavaSemanticCompletionEngine {
         items.sort(Comparator.comparing(CompletionItem::displayText, String.CASE_INSENSITIVE_ORDER));
         items.addAll(postfix);
         return new CompletionResult(triggerAt + 1, items);
+    }
+
+    private static @Nullable CompletionResult completePrimitivePostfix(
+        SyntaxTree tree,
+        SemanticModel model,
+        SyntaxNode access,
+        SyntaxNode receiver,
+        int dotOffset
+    ) {
+        Type type = model.inferredType(receiver).orElse(null);
+        if (type == null || type.kind() != JavaTypes.Kind.PRIMITIVE)
+            return null;
+
+        List<CompletionItem> postfix = JavaTemplateCompletion.completePostfix(tree, access, receiver,
+            Set.of(type.displayName()), dotOffset);
+        return postfix.isEmpty() ? null : new CompletionResult(dotOffset + 1, postfix);
     }
 
     private @Nullable CompletionResult completeLambdaArgument(

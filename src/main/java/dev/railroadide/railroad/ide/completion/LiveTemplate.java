@@ -19,16 +19,16 @@ import java.util.regex.Pattern;
  * Repeated occurrences of a variable are linked, so editing the first repeats the edit in the others. The caret
  * finally moves to {@value #END}, or after the body when there is no {@value #END}.
  * <p>
- * In the {@link Context#POSTFIX} form {@value #EXPRESSION} is replaced with the receiver expression. In every other
- * form it is an empty tab stop. Any other {@code $} is inserted as written. Lines of the body follow the indentation
+ * In the postfix forms {@value #EXPRESSION} is replaced with the receiver expression. When the key is typed on its
+ * own it is an empty tab stop. Any other {@code $} is inserted as written. Lines of the body follow the indentation
  * rules of {@link CompletionItem.Template}.
  *
  * @param key text typed to expand the template
  * @param description summary displayed beside the key
  * @param body text inserted in place of the key
  * @param contexts positions at which the template is offered
- * @param receiverType qualified name of the type that a postfix receiver must have or extend, or {@code null} to
- *            accept any receiver
+ * @param receiverType qualified name of the type that a postfix receiver must have or extend, or the name of a
+ *            primitive type that it must have, or {@code null} to accept any receiver
  * @param variables default values of tab stop variables, keyed by variable name
  */
 public record LiveTemplate(
@@ -67,9 +67,26 @@ public record LiveTemplate(
          */
         STATEMENT,
         /**
-         * A selector following an expression that begins a statement.
+         * The start of a member declaration in a type body.
          */
-        POSTFIX
+        CLASS_MEMBER,
+        /**
+         * A selector following an expression that begins a statement, which the expansion replaces as a whole.
+         */
+        POSTFIX_STATEMENT,
+        /**
+         * A selector following any expression, which the expansion replaces with another expression.
+         */
+        POSTFIX_EXPRESSION;
+
+        /**
+         * Returns whether the context is a selector on a receiver expression.
+         *
+         * @return whether this is a postfix context
+         */
+        public boolean isPostfix() {
+            return this == POSTFIX_STATEMENT || this == POSTFIX_EXPRESSION;
+        }
     }
 
     /**
@@ -83,7 +100,7 @@ public record LiveTemplate(
      * @param variables default values of tab stop variables, keyed by variable name
      * @throws IllegalArgumentException if the key is blank or contains whitespace, no context is given, the body
      *             marks the caret more than once, a postfix template has no {@value #EXPRESSION}, a receiver type is
-     *             given without the postfix context, a default value belongs to a variable that the body does not use
+     *             given without a postfix context, a default value belongs to a variable that the body does not use
      *             as a tab stop or spans lines, or two occurrences of a variable cannot be told apart
      */
     public LiveTemplate {
@@ -99,12 +116,13 @@ public record LiveTemplate(
         if (names.stream().filter(END_NAME::equals).count() > 1)
             throw new IllegalArgumentException("Live template '" + key + "' uses " + END + " more than once");
 
-        if (contexts.contains(Context.POSTFIX) && !names.contains(EXPRESSION_NAME))
+        boolean postfix = contexts.stream().anyMatch(Context::isPostfix);
+        if (postfix && !names.contains(EXPRESSION_NAME))
             throw new IllegalArgumentException("Postfix live template '" + key + "' does not use " + EXPRESSION);
 
-        if (receiverType != null && !contexts.contains(Context.POSTFIX))
-            throw new IllegalArgumentException("Live template '" + key + "' restricts a receiver without "
-                + Context.POSTFIX);
+        if (receiverType != null && !postfix)
+            throw new IllegalArgumentException("Live template '" + key + "' restricts a receiver without a postfix "
+                + "context");
 
         for (Map.Entry<String, String> variable : variables.entrySet()) {
             String name = variable.getKey();
@@ -118,7 +136,7 @@ public record LiveTemplate(
         }
 
         expand(body, variables, null, -1);
-        if (contexts.contains(Context.POSTFIX)) {
+        if (postfix) {
             expand(body, variables, "expr", 0);
         }
     }
@@ -134,13 +152,14 @@ public record LiveTemplate(
     }
 
     /**
-     * Returns whether the template accepts a postfix receiver.
+     * Returns whether the template's receiver type admits a postfix receiver.
      *
-     * @param receiverTypes qualified names of the receiver's type and all of its supertypes
-     * @return whether the template is a postfix template accepting the receiver
+     * @param receiverTypes qualified names of the receiver's type and all of its supertypes, or only the name of its
+     *            primitive type
+     * @return whether the template places no restriction on the receiver or the receiver satisfies it
      */
     public boolean acceptsReceiver(Set<String> receiverTypes) {
-        return appliesTo(Context.POSTFIX) && (receiverType == null || receiverTypes.contains(receiverType));
+        return receiverType == null || receiverTypes.contains(receiverType);
     }
 
     /**

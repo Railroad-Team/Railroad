@@ -10,9 +10,9 @@ import static org.junit.jupiter.api.Assertions.*;
 
 public class LiveTemplateTest {
     private static final Set<LiveTemplate.Context> BOTH = Set.of(LiveTemplate.Context.STATEMENT,
-        LiveTemplate.Context.POSTFIX);
+        LiveTemplate.Context.POSTFIX_STATEMENT);
     private static final Set<LiveTemplate.Context> STATEMENT = Set.of(LiveTemplate.Context.STATEMENT);
-    private static final Set<LiveTemplate.Context> POSTFIX = Set.of(LiveTemplate.Context.POSTFIX);
+    private static final Set<LiveTemplate.Context> POSTFIX = Set.of(LiveTemplate.Context.POSTFIX_STATEMENT);
 
     @Test
     public void typedKeyTurnsTheExpressionIntoAnEmptyTabStop() {
@@ -87,9 +87,24 @@ public class LiveTemplateTest {
         var postfixOnly = new LiveTemplate("nn", "not null", "if ($EXPR$ != null) {}", POSTFIX, null, Map.of());
 
         assertTrue(statementOnly.appliesTo(LiveTemplate.Context.STATEMENT));
-        assertFalse(statementOnly.acceptsReceiver(Set.of("java.lang.Object")));
+        assertFalse(statementOnly.appliesTo(LiveTemplate.Context.POSTFIX_STATEMENT));
         assertFalse(postfixOnly.appliesTo(LiveTemplate.Context.STATEMENT));
-        assertTrue(postfixOnly.acceptsReceiver(Set.of("java.lang.Object")));
+        assertTrue(postfixOnly.appliesTo(LiveTemplate.Context.POSTFIX_STATEMENT));
+        assertFalse(postfixOnly.appliesTo(LiveTemplate.Context.POSTFIX_EXPRESSION));
+    }
+
+    @Test
+    public void receiverTypesAcceptPrimitiveNamesAndExpressionPostfixNeedsAReceiverToo() {
+        var not = new LiveTemplate("not", "negate", "!$EXPR$", Set.of(LiveTemplate.Context.POSTFIX_EXPRESSION),
+            "boolean", Map.of());
+
+        assertTrue(not.acceptsReceiver(Set.of("boolean")));
+        assertFalse(not.acceptsReceiver(Set.of("int")));
+        assertEquals("!flag", not.postfixCompletion("flag", 0).template().text());
+        assertThrows(IllegalArgumentException.class, () -> new LiveTemplate("not", "", "!x",
+            Set.of(LiveTemplate.Context.POSTFIX_EXPRESSION), null, Map.of()));
+        assertThrows(IllegalArgumentException.class, () -> new LiveTemplate("main", "", "x", Set.of(
+            LiveTemplate.Context.CLASS_MEMBER), "boolean", Map.of()));
     }
 
     @Test

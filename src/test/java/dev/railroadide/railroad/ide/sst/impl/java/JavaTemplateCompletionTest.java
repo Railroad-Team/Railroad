@@ -30,6 +30,52 @@ public class JavaTemplateCompletionTest {
     }
 
     @Test
+    public void offersClassMemberTemplatesOnlyAtTheStartOfAMember() {
+        assertTemplate("class Example { psv| }", "psv", "psvm");
+        assertTemplate("class Example { int value; psvm| }", "psvm", "psvm");
+        CompletionItem psvm = template(complete("class Example { psvm| }"), "psvm");
+        assertNotNull(psvm);
+        assertEquals("public static void main(String[] args) {\n\t\n}", psvm.template().text());
+
+        assertNull(template(complete("class Example { void run() { psvm| } }"), "psvm"));
+        assertNull(template(complete("class Example { void run() { } }\npsvm|"), "psvm"));
+        assertNull(template(complete("class Example { psvm| }"), "sout"));
+    }
+
+    @Test
+    public void offersExpressionPostfixTemplatesInsideExpressionsOnMatchingReceivers() {
+        String condition = "class Example { void run(boolean ready) { if (^ready.| ) { } } }";
+        CompletionItem not = template(complete(condition.replace("^", "")), "not");
+        assertNotNull(not, condition);
+        assertEquals("!ready", not.template().text());
+        assertEquals(condition.indexOf('^'), not.template().replacementStart());
+
+        assertNotNull(template(complete("class Example { boolean run(boolean a, boolean b) { return a && b.| ; } }"),
+            "not"));
+        assertNull(template(complete("class Example { void run(int count) { use(count.| ); } }"), "not"));
+        assertNull(template(complete("class Example { void run(boolean ready) { use(ready.| ); } }"), "sout"));
+    }
+
+    @Test
+    public void offersStatementPostfixTemplatesOnPrimitiveReceivers() {
+        CompletionItem fori = template(complete("class Example { void run(int count) { count.| } }"), "fori");
+        assertNotNull(fori);
+        assertEquals("for (int i = 0; i < count; i++) {\n\t\n}", fori.template().text());
+        assertNotNull(template(complete("class Example { void run(int count) { count.| } }"), "sout"));
+        assertNull(template(complete("class Example { void run(int count) { count.| } }"), "not"));
+        assertNull(template(complete("class Item { } class Example { void run(Item item) { item.| } }"), "fori"));
+    }
+
+    @Test
+    public void varIntroducesALocalWithAnEditableName() {
+        CompletionItem var = template(complete("class Item { } class Example { void run(Item item) { item.| } }"),
+            "var");
+        assertNotNull(var);
+        assertEquals("var value = item;", var.template().text());
+        assertEquals(List.of(new CompletionItem.TabStop(List.of(4), "value".length())), var.template().stops());
+    }
+
+    @Test
     public void offersPostfixForOnlyOnIterableReceivers() {
         String iterable = "abstract class Bag implements Iterable<String> { } "
             + "class Example { void run(Bag values) { values.| } }";
