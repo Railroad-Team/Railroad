@@ -22,6 +22,7 @@ import javafx.event.EventType;
 import javafx.geometry.Point2D;
 import javafx.scene.Node;
 import javafx.scene.Scene;
+import javafx.scene.control.Button;
 import javafx.scene.control.ListView;
 import javafx.scene.image.WritableImage;
 import javafx.scene.input.KeyCode;
@@ -478,7 +479,13 @@ public class CodeActionEditorIntegrationTest {
         CodeActionMenu menu = openMenu();
         assertEquals(List.of("Remove unused import 'java.util.Map'"), titles(menu));
         awaitFx(() -> !menu.previewLines().isEmpty());
-        pressInMenu(KeyCode.ENTER);
+        onFx(() -> {
+            Button apply = (Button) visibleNode(".code-action-apply");
+            assertNotNull(apply);
+            assertFalse(apply.isDisabled());
+            apply.fire();
+            return null;
+        });
 
         String removed = unsaved.replace("import java.util.Map;\n", "");
         awaitFx(() -> editor.getText().equals(removed));
@@ -497,6 +504,11 @@ public class CodeActionEditorIntegrationTest {
         CodeAction action = onFx(menu::actions).getFirst();
         assertFalse(action.available());
         awaitFx(() -> menu.statusText().contains("ambiguous"));
+        onFx(() -> {
+            assertTrue(Objects.requireNonNull(visibleNode(".code-action-apply")).isDisabled());
+            assertFalse(Objects.requireNonNull(visibleNode(".code-action-preview-pane")).isVisible());
+            return null;
+        });
 
         pressInMenu(KeyCode.ENTER);
         assertFalse(onFx(menu::isClosed));

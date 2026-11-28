@@ -1,5 +1,66 @@
 .create-file-dialog {
-    -fx-padding: 30px;
-    -fx-hgap: 5px;
-    -fx-vgap: 10px;
+    -fx-pref-width: 35em;
+    -fx-padding: 18px;
+    -fx-spacing: 14px;
+    -fx-background-color: -color-surface-panel;
+}
+
+.create-file-header {
+    -fx-padding: 0 0 11px 0;
+    -fx-border-width: 0 0 1px 0;
+    -fx-border-color: -color-border-subtle;
+}
+
+.create-file-title {
+    -fx-font-size: 1.35em;
+    -fx-font-weight: bold;
+}
+
+.create-file-location {
+    -fx-text-fill: -color-fg-muted;
+}
+
+.create-file-kind {
+    -fx-alignment: center;
+    -fx-label-padding: 0;
+    -fx-padding: 6px 8px;
+    -fx-background-color: -color-neutral-subtle;
+    -fx-background-radius: 4px;
+    -fx-border-color: -color-border-subtle;
+    -fx-border-radius: 4px;
+}
+
+.create-file-kind .radio,
+.create-file-kind .radio .dot {
+    -fx-padding: 0;
+}
+
+.create-file-kind:selected {
+    -fx-background-color: -color-accent-subtle;
+    -fx-border-color: -color-accent-muted;
+    -fx-text-fill: -color-accent-fg;
+}
+
+.create-file-kind:focused {
+    -fx-border-color: -color-accent-emphasis;
+}
+
+.create-file-source {
+    -fx-font-family: "JetBrains Mono";
+    -fx-text-fill: -color-fg-default;
+    -fx-background-color: -color-bg-default;
+    -fx-background-radius: 5px;
+    -fx-border-color: -color-border-subtle;
+    -fx-border-radius: 5px;
+    -fx-padding: 10px 12px;
+}
+
+.create-file-error {
+    -fx-text-fill: -color-danger-fg;
+}
+
+.create-file-footer {
+    -fx-padding: 10px 0 0 0;
+    -fx-border-width: 1px 0 0 0;
+    -fx-border-color: -color-border-subtle;
 }

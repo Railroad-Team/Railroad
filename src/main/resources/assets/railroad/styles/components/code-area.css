@@ -317,23 +317,84 @@
 }
 
 .code-action-menu {
-    -fx-background-color: rgba(40, 40, 40, 0.95);
-    -fx-padding: 6px;
+    -fx-pref-width: 33em;
+    -fx-background-color: -color-surface-panel;
     -fx-background-radius: 6px;
     -fx-border-radius: 6px;
-    -fx-border-color: rgba(255, 255, 255, 0.25);
+    -fx-border-color: -color-border-default;
 }
 
-.code-action-menu .code-action-status {
-    -fx-text-fill: white;
+.code-action-header,
+.code-action-footer {
+    -fx-padding: 8px 12px;
+    -fx-border-color: -color-border-subtle;
 }
 
-.code-action-list .code-action-preferred {
+.code-action-header {
+    -fx-border-width: 0 0 1px 0;
     -fx-font-weight: bold;
 }
 
-.code-action-list .code-action-unavailable {
-    -fx-opacity: 0.6;
+.code-action-header .ikonli-font-icon,
+.code-action-list .code-action-preferred .ikonli-font-icon {
+    -fx-icon-color: -color-warning-fg;
+}
+
+.code-action-menu .code-action-list,
+.code-action-menu .code-action-list:focused {
+    -fx-background-color: transparent;
+    -fx-border-width: 0;
+    -fx-padding: 0;
+}
+
+.code-action-menu .code-action-list .list-cell {
+    -fx-padding: 0 12px;
+    -fx-graphic-text-gap: 8px;
+    -fx-border-width: 0 0 0 2px;
+    -fx-border-color: transparent;
+    -fx-text-fill: -color-fg-default;
+}
+
+.code-action-menu .code-action-list .list-cell:filled:selected {
+    -fx-background-color: -color-accent-muted;
+    -fx-border-color: transparent transparent transparent -color-accent-emphasis;
+}
+
+.code-action-menu .code-action-list .code-action-unavailable {
+    -fx-text-fill: -color-fg-muted;
+}
+
+.code-action-list .ikonli-font-icon {
+    -fx-icon-size: 11px;
+    -fx-icon-color: -color-fg-muted;
+}
+
+.code-action-preview-pane {
+    -fx-padding: 8px 12px;
+    -fx-border-width: 1px 0 0 0;
+    -fx-border-color: -color-border-subtle;
+}
+
+.code-action-preview-pane > .label,
+.code-action-menu .code-action-status {
+    -fx-text-fill: -color-fg-muted;
+    -fx-font-size: 0.9em;
+}
+
+.code-action-preview {
+    -fx-background-color: -color-bg-default;
+    -fx-border-color: -color-border-subtle;
+    -fx-border-radius: 4px;
+    -fx-background-radius: 4px;
+}
+
+.code-action-preview .tree-cell {
+    -fx-font-family: "JetBrains Mono";
+    -fx-wrap-text: true;
+}
+
+.code-action-footer {
+    -fx-border-width: 1px 0 0 0;
 }
 
 .code-action-menu .code-action-status.code-action-error {
