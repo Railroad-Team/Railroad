@@ -31,6 +31,7 @@ public final class JavaSyntaxParser {
     private static final String EOF_KIND_ID = JavaSyntaxKinds.tokenKind(JavaTokenType.EOF).id();
     private static final String MISSING_TOKEN_KIND_ID = SyntaxKind.MISSING_TOKEN.id();
     private static final String MISSING_TOKEN_PREFIX = "JAVA_MISSING_";
+    private static final Map<JavaTokenType, String> TOKEN_SPELLINGS = tokenSpellings();
     private static final String ERROR_NODE_KIND_ID = JavaSyntaxKinds.ERROR.id();
     private static final String LEXICAL_ERROR_KIND_ID = JavaSyntaxKinds.LEXICAL_ERROR.id();
 
@@ -856,7 +857,7 @@ public final class JavaSyntaxParser {
                 diagnostics.add(new SyntaxDiagnostic(
                     SyntaxDiagnostic.Severity.ERROR,
                     "JAVA_MISSING_TOKEN",
-                    "Inserted missing token",
+                    missingTokenMessage(node),
                     node.start(),
                     node.end()));
             }
@@ -868,6 +869,73 @@ public final class JavaSyntaxParser {
         }
 
         return List.copyOf(diagnostics);
+    }
+
+    private static Map<JavaTokenType, String> tokenSpellings() {
+        Map<JavaTokenType, String> spellings = new EnumMap<>(JavaTokenType.class);
+        JavaTokenType.listKeywords().forEach((text, type) -> spellings.put(type, text));
+        JavaTokenType.SINGLE_CHAR_TOKENS.forEach((character, type) -> spellings.put(type, character.toString()));
+        JavaTokenType.MULTI_CHAR_TOKENS.values().forEach(entries -> entries.forEach(
+            entry -> spellings.put(entry.getValue(), entry.getKey().toString())));
+        return Map.copyOf(spellings);
+    }
+
+    private static String missingTokenMessage(SyntaxNode node) {
+        String kindId = node.kind().id();
+        if (MISSING_TOKEN_KIND_ID.equals(kindId))
+            return "Expected a Java token";
+
+        JavaTokenType type = JavaTokenType.valueOf(kindId.substring(MISSING_TOKEN_PREFIX.length()));
+        String spelling = TOKEN_SPELLINGS.get(type);
+        String expected = spelling == null ? switch (type) {
+            case IDENTIFIER -> "an identifier";
+            case NULL_LITERAL -> "an expression";
+            case NUMBER_INT_LITERAL, NUMBER_HEXADECIMAL_LITERAL, NUMBER_BINARY_LITERAL, NUMBER_OCTAL_LITERAL ->
+                "an integer literal";
+            case TEXT_BLOCK_LITERAL -> "a text block";
+            case EOF -> "end of file";
+            case UNKNOWN -> "a Java token";
+            default -> "a " + type.name().toLowerCase(Locale.ROOT).replace('_', ' ');
+        } : "'" + spelling + "'";
+        SyntaxNode parent = node.parent().orElse(null);
+        return "Expected " + expected + (parent == null ? "" : missingTokenContext(type, parent));
+    }
+
+    private static String missingTokenContext(JavaTokenType type, SyntaxNode parent) {
+        String kind = parent.kind().id();
+        return switch (type) {
+            case SEMICOLON -> switch (kind) {
+                case "JAVA_PACKAGE_DECLARATION" -> " after the package declaration";
+                case "JAVA_IMPORT_DECLARATION" -> " after the import declaration";
+                case "JAVA_FIELD_DECLARATION" -> " after the field declaration";
+                case "JAVA_BASIC_FOR_STATEMENT" -> " in the for-loop header";
+                case "JAVA_LOCAL_VARIABLE_DECLARATION_STATEMENT" ->
+                    parent.parent().filter(owner -> owner.kind().equals(JavaSyntaxKinds.BASIC_FOR_STATEMENT))
+                        .isPresent() ? " in the for-loop header" : " after the variable declaration";
+                default -> kind.endsWith("_STATEMENT") ? " after the statement" : "";
+            };
+
+            case CLOSE_PAREN -> switch (kind) {
+                case "JAVA_ARGUMENT_LIST" -> " to close the argument list";
+                case "JAVA_PARAMETER_LIST" -> " to close the parameter list";
+                case "JAVA_RECORD_HEADER" -> " to close the record header";
+                default -> "";
+            };
+
+            case CLOSE_BRACE -> switch (kind) {
+                case "JAVA_BLOCK" -> " to close the block";
+                case "JAVA_CLASS_BODY" -> " to close the class body";
+                default -> "";
+            };
+
+            case RIGHT_ANGLED_BRACKET -> switch (kind) {
+                case "JAVA_TYPE_ARGUMENTS" -> " to close the type arguments";
+                case "JAVA_TYPE_PARAMETERS" -> " to close the type parameters";
+                default -> "";
+            };
+
+            default -> "";
+        };
     }
 
     private static String lexicalErrorMessage(SyntaxNode node) {

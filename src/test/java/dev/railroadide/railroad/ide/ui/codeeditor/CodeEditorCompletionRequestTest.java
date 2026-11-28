@@ -619,11 +619,19 @@ public class CodeEditorCompletionRequestTest {
                 list.layout();
                 List<String> labels = list.lookupAll(".list-cell").stream().map(Node::getAccessibleText).toList();
                 assertTrue(labels.contains("length() : int"));
-                assertTrue(labels.contains("static limit : long"));
+                assertTrue(labels.contains("limit : long (static)"));
                 assertTrue(labels.contains("Size from provider"));
+                Node staticCell = list.lookupAll(".list-cell").stream()
+                    .filter(cell -> "limit : long (static)".equals(cell.getAccessibleText()))
+                    .findFirst().orElseThrow();
+                assertEquals("limit", ((Label) staticCell.lookup(".completion-name")).getText());
+                assertTrue(staticCell.lookup(".completion-static-badge").isVisible());
+                assertEquals(1, list.lookupAll(".completion-static-badge").stream().filter(Node::isVisible).count());
                 fixture.editor.appendText("len");
                 assertEquals(List.of(method), list.getItems());
                 assertEquals(list.getFixedCellSize(), list.prefHeight(-1));
+                list.layout();
+                assertTrue(list.lookupAll(".completion-static-badge").stream().noneMatch(Node::isVisible));
                 list.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.SPACE,
                     false, true, false, false));
                 return null;

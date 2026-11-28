@@ -57,6 +57,21 @@ public class JavaDiagnosticsProviderTest {
     private static final String PLUGIN_RULE_ID = "PLUGIN_RULE_WARNING";
 
     @Test
+    public void publishesTheExpectedTokenAtTheParserRecoveryLocation() {
+        String source = "class Example { void run() { use(1; } }";
+        var snapshot = new TextDocumentSnapshot(DocumentId.create(),
+            DocumentUri.virtual("test", "/Example.java"), DocumentVersion.initial(),
+            JavaLanguageSupport.LANGUAGE_ID, source, StandardCharsets.UTF_8);
+        TextEditorDiagnostic diagnostic = new JavaDiagnosticsProvider().compute(snapshot).stream()
+            .filter(item -> "JAVA_MISSING_TOKEN".equals(item.code()))
+            .findFirst().orElseThrow();
+        assertEquals("Expected ')' to close the argument list", diagnostic.message(null));
+        assertEquals(DiagnosticSeverity.ERROR, diagnostic.kind());
+        assertEquals(source.indexOf(';'), diagnostic.location().range().start);
+        assertEquals(source.indexOf(';'), diagnostic.location().range().end);
+    }
+
+    @Test
     public void reportsConstructorMismatchesEvenWhenTheEditorRecoversAConstructorBinding() {
         String source = """
             class Example {

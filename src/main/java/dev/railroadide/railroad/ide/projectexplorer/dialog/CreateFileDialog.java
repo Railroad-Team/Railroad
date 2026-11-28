@@ -196,9 +196,7 @@ public class CreateFileDialog {
          */
         JAVA_CLASS("Java Class", "java", null, """
             public class <class_name> {
-                public <class_name>() {
 
-                }
             }
             """),
         /**

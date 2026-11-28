@@ -3,6 +3,7 @@ package dev.railroadide.railroad.ide.sst.impl.java;
 import dev.railroadide.railroad.ide.classparser.stub.ClassStub;
 import dev.railroadide.railroad.ide.completion.CompletionItem;
 import dev.railroadide.railroad.ide.completion.CompletionResult;
+import dev.railroadide.railroad.ide.sst.java.api.JavaSymbolKind;
 import dev.railroadide.railroad.ide.sst.project.JavaJdkSymbolIndex;
 import dev.railroadide.railroad.ide.sst.project.JavaSymbolIndex;
 import dev.railroadide.railroad.ide.sst.request.internal.ActivityCheckpoint;
@@ -89,13 +90,13 @@ public final class JavaTypeCompletion {
 
             String inScope = visible.computeIfAbsent(name, key -> inScope(key, resolution, usage, local, imports));
             if (type.qualifiedName().equals(inScope) || qualified.equals(inScope)) {
-                items.add(item(name, description, name, List.of()));
+                items.add(item(type, description, name, List.of()));
             } else if (name.equals(inScope) && importable(path, currentPackage)) {
                 var edit = JavaImports.insertType(document, root, imports, qualified);
-                items.add(item(name, description, name,
+                items.add(item(type, description, name,
                     List.of(new CompletionItem.Insertion(edit.range().start, edit.text()))));
             } else {
-                items.add(item(name, description, qualified, List.of()));
+                items.add(item(type, description, qualified, List.of()));
             }
         }
 
@@ -182,7 +183,8 @@ public final class JavaTypeCompletion {
         String currentPackage = lookup.currentPackageName(tree.root());
         return candidates(index, localTypes(model, rules), "", owner).stream()
             .filter(path -> accessible(path, rules, usage, currentPackage))
-            .map(path -> CompletionItem.type(path.getLast().name(), false))
+            .map(List::getLast)
+            .map(type -> CompletionItem.type(type.name(), type.isStaticMember()))
             .sorted(Comparator.comparing(CompletionItem::insertText))
             .toList();
     }
@@ -220,8 +222,12 @@ public final class JavaTypeCompletion {
         Symbol symbol = model.declaredSymbol(node).orElse(null);
         if (symbol != null && JavaTypeLookup.isTypeSymbol(symbol.kind())) {
             String qualified = symbol.qualifiedName().orElse(symbol.simpleName());
-            types.put(qualified,
-                new TypeCandidate(qualified, symbol.simpleName(), owner, rules.symbolModifiers(symbol)));
+            int modifiers = rules.symbolModifiers(symbol);
+            if (owner != null && (symbol.kind() != JavaSymbolKind.CLASS || rules.isInterfaceType(owner))) {
+                modifiers |= Modifier.STATIC;
+            }
+
+            types.put(qualified, new TypeCandidate(qualified, symbol.simpleName(), owner, modifiers));
             owner = qualified;
         }
 
@@ -294,14 +300,20 @@ public final class JavaTypeCompletion {
         return index.lookupQualifiedName(qualified).stream()
             .filter(symbol -> JavaTypeLookup.isTypeSymbol(symbol.kind()) && validTypeName(symbol.simpleName()))
             .filter(symbol -> symbol.isTopLevel() || qualified.endsWith("." + symbol.simpleName()))
-            .map(symbol -> new TypeCandidate(qualified, symbol.simpleName(),
-                symbol.isTopLevel() ? null : parentName(qualified),
-                symbol.descriptor() == null ? 0 : switch (symbol.descriptor().metadata().visibility()) {
-                    case "public" -> Modifier.PUBLIC;
-                    case "protected" -> Modifier.PROTECTED;
-                    case "private" -> Modifier.PRIVATE;
-                    case null, default -> 0;
-                }))
+            .map(symbol -> {
+                int visibility = symbol.descriptor() == null
+                    ? 0
+                    : switch (symbol.descriptor().metadata().visibility()) {
+                        case "public" -> Modifier.PUBLIC;
+                        case "protected" -> Modifier.PROTECTED;
+                        case "private" -> Modifier.PRIVATE;
+                        case null, default -> 0;
+                    };
+
+                return new TypeCandidate(qualified, symbol.simpleName(),
+                    symbol.isTopLevel() ? null : parentName(qualified),
+                    visibility | (symbol.isStatic() ? Modifier.STATIC : 0));
+            })
             .findFirst().orElse(null);
     }
 
@@ -386,15 +398,19 @@ public final class JavaTypeCompletion {
     }
 
     private record TypeCandidate(String qualifiedName, String name, @Nullable String owner, int modifiers) {
+        private boolean isStaticMember() {
+            return owner != null && Modifier.isStatic(modifiers);
+        }
     }
 
     private static CompletionItem item(
-        String name,
+        TypeCandidate type,
         String owningPackage,
         String text,
         List<CompletionItem.Insertion> imports
     ) {
-        return new CompletionItem(name, name, "", owningPackage, CompletionItem.Kind.TYPE, false,
+        return new CompletionItem(type.name(), type.name(), "", owningPackage, CompletionItem.Kind.TYPE, false,
+            type.isStaticMember(),
             new CompletionItem.Template(text, text.length(), imports));
     }
 }

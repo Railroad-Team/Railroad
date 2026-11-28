@@ -67,7 +67,8 @@ public final class CompletionPopupContent extends VBox {
 
     private static final class SuggestionCell extends ListCell<CompletionItem> {
         private final FontIcon icon = new FontIcon();
-        private final StackPane tile = new StackPane(icon);
+        private final Label staticBadge = label("S", "completion-static-badge");
+        private final StackPane tile = new StackPane(icon, staticBadge);
         private final Label name = label("", "completion-name");
         private final Label suffix = label("", "completion-suffix");
         private final Label detail = label("", "completion-detail");
@@ -77,6 +78,7 @@ public final class CompletionPopupContent extends VBox {
 
         private SuggestionCell() {
             setPrefWidth(0);
+            StackPane.setAlignment(staticBadge, Pos.BOTTOM_RIGHT);
             signature.setAlignment(Pos.CENTER_LEFT);
             HBox.setHgrow(signature, Priority.ALWAYS);
             name.setMinWidth(Region.USE_PREF_SIZE);
@@ -112,12 +114,19 @@ public final class CompletionPopupContent extends VBox {
 
             tile.getStyleClass().setAll("completion-symbol",
                 "completion-" + item.kind().name().toLowerCase(Locale.ROOT));
+            staticBadge.setVisible(item.staticMember());
+            staticBadge.setManaged(item.staticMember());
             name.setText(item.label());
             suffix.setText(item.suffix());
             detail.setText(item.detail());
             detail.setManaged(!item.detail().isEmpty());
             detail.setVisible(detail.isManaged());
             String description = item.displayText();
+            if (item.staticMember()) {
+                String key = "railroad.ide.completion.static_description";
+                description = L18n.hasTranslation(key) ? L18n.localize(key, description) : description + " (static)";
+            }
+
             fullSignature.setText(description);
             setAccessibleText(description);
             setTooltip(fullSignature);

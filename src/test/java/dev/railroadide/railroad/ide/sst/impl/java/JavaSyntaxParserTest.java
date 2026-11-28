@@ -195,8 +195,8 @@ public class JavaSyntaxParserTest {
             """;
 
         JavaSyntaxAssertions.assertParsesWithoutRecovery(source);
-        List<String> kinds = new ArrayList<String>();
-        Deque<SyntaxNode> pending = new ArrayDeque<SyntaxNode>(List.of(JavaSyntaxParser.parse(source).root()));
+        List<String> kinds = new ArrayList<>();
+        Deque<SyntaxNode> pending = new ArrayDeque<>(List.of(JavaSyntaxParser.parse(source).root()));
         while (!pending.isEmpty()) {
             SyntaxNode node = pending.pop();
             kinds.add(node.kind().id());
@@ -265,6 +265,29 @@ public class JavaSyntaxParserTest {
         JavaSyntaxParser.ParseResult result = JavaSyntaxParser.parseWithDiagnostics(source);
 
         assertFalse(result.diagnostics().isEmpty());
+        assertEquals(source, JavaParserTestSupport.syntaxText(result.tree()));
+    }
+
+    @Test
+    public void missingTokenDiagnosticsNameTheExpectedJavaSyntax() {
+        String statement = "class Example { void run() { call() } }";
+        assertMissingToken(statement, "Expected ';' after the statement", statement.indexOf('}'));
+        String arguments = "class Example { void run() { use(1; } }";
+        assertMissingToken(arguments, "Expected ')' to close the argument list", arguments.indexOf(';'));
+        String forLoop = "class Example { void run() { for(int i=0 i<3; i++) {} } }";
+        assertMissingToken(forLoop, "Expected ';' in the for-loop header", forLoop.indexOf("i<"));
+        String generic = "class Example { java.util.List<String items; }";
+        assertMissingToken(generic, "Expected '>' to close the type arguments", generic.indexOf("items"));
+        String classBody = "class Example {";
+        assertMissingToken(classBody, "Expected '}' to close the class body", classBody.length());
+        assertMissingToken("class {}", "Expected an identifier", "class ".length());
+    }
+
+    private static void assertMissingToken(String source, String message, int offset) {
+        var result = JavaSyntaxParser.parseWithDiagnostics(source);
+        assertTrue(result.diagnostics().stream().anyMatch(diagnostic -> "JAVA_MISSING_TOKEN".equals(diagnostic.code())
+            && message.equals(diagnostic.message()) && diagnostic.startOffset() == offset
+            && diagnostic.endOffset() == offset), result.diagnostics()::toString);
         assertEquals(source, JavaParserTestSupport.syntaxText(result.tree()));
     }
 

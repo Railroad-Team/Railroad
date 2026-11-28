@@ -110,11 +110,13 @@ public class JavaTypeCompletionTest {
         assertNotNull(qualified);
         assertEquals(List.of("PublicNested"),
             qualified.items().stream().map(CompletionItem::insertText).toList());
+        assertTrue(qualified.items().getFirst().staticMember());
 
         var bare = JavaSemanticCompletionEngine.compute(document, document.lastIndexOf("Pu") + 1, index);
         assertNotNull(bare);
         CompletionItem item = bare.items().stream().filter(candidate -> "PublicNested".equals(candidate.insertText()))
             .findFirst().orElseThrow();
+        assertTrue(item.staticMember());
         assertTrue(item.template().insertions().getFirst().text().contains("import pkg.Outer.PublicNested;"));
     }
 
@@ -144,6 +146,7 @@ public class JavaTypeCompletionTest {
             index);
         assertNotNull(qualified);
         assertEquals(List.of("Available"), qualified.items().stream().map(CompletionItem::insertText).toList());
+        assertTrue(qualified.items().getFirst().staticMember());
         var unqualified = JavaSemanticCompletionEngine.compute(document, document.indexOf("Hid") + 1, index);
         assertTrue(unqualified == null || unqualified.items().stream()
             .noneMatch(item -> item.kind() == CompletionItem.Kind.TYPE));

@@ -7,11 +7,13 @@ import dev.railroadide.railroad.ide.sst.document.api.TextDocumentSnapshot;
 import dev.railroadide.railroad.ide.sst.document.api.TextRange;
 import dev.railroadide.railroad.ide.sst.edit.api.WorkspaceEdit;
 import dev.railroadide.railroad.ide.sst.java.api.JavaSymbolKind;
+import dev.railroadide.railroad.ide.sst.java.api.JavaTypes;
 import dev.railroadide.railroad.ide.sst.project.JavaProjectSemanticIndex;
 import dev.railroadide.railroad.ide.sst.project.JavaSymbolIndex;
 import dev.railroadide.railroad.ide.sst.provider.api.CodeAction;
 import dev.railroadide.railroad.ide.sst.provider.api.CodeActionRequest;
 import dev.railroadide.railroad.ide.sst.request.api.FeatureRequestContext;
+import dev.railroadide.railroad.ide.sst.semantic.api.Type;
 import dev.railroadide.railroad.ide.sst.syntax.api.SyntaxNode;
 import dev.railroadide.railroad.ide.sst.syntax.api.SyntaxToken;
 import dev.railroadide.railroad.ide.sst.syntax.api.SyntaxTree;
@@ -24,7 +26,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * Java quick fixes for imports and missing inherited method implementations.
+ * Java quick fixes for imports, missing inherited method implementations, and assignment casts.
  * <p>
  * Fixes are verified against the captured document and workspace, never derived from diagnostics alone. An import
  * is added only when the name provably resolves to no type in the file, and exactly one accessible top-level type
@@ -47,6 +49,9 @@ public final class JavaCodeActions {
     private static final String REMOVE_UNUSED = "java:remove-unused-import:";
     private static final String REMOVE_DUPLICATE = "java:remove-duplicate-import:";
     private static final String IMPLEMENT_METHODS = "java:implement-methods:";
+    private static final String ADD_CAST = "java:add-cast:";
+    private static final Set<String> NUMERIC_PRIMITIVES = Set.of("byte", "short", "char", "int", "long", "float",
+        "double");
     private static final String IDENTIFIER = "JAVA_TOKEN_IDENTIFIER";
     private static final String TYPE_REFERENCE = "JAVA_TYPE_REFERENCE";
     private static final String NAME_EXPRESSION = "JAVA_NAME_EXPRESSION";
@@ -99,6 +104,17 @@ public final class JavaCodeActions {
         List<CodeAction> actions = new ArrayList<>();
         discoverImportRemovals(request, diagnostics, actions);
         discoverMissingImports(request, diagnostics, actions);
+        for (TextEditorDiagnostic diagnostic : diagnostics) {
+            if (!JavaSemanticRules.INCOMPATIBLE_ASSIGNMENT.id().equals(diagnostic.code()))
+                continue;
+
+            CastFix fix = assignmentCast(diagnostic.location().range());
+            if (fix != null) {
+                actions.add(CodeAction.deferred("Cast to " + fix.type(), ADD_CAST + diagnostic.location().range().start)
+                    .withDiagnostics(List.of(diagnostic)));
+            }
+        }
+
         discoverImplementations(root(), request, diagnostics.stream()
             .filter(diagnostic -> JavaSemanticRules.MISSING_METHOD_IMPLEMENTATIONS.id().equals(diagnostic.code()))
             .toList(), actions);
@@ -135,7 +151,127 @@ public final class JavaCodeActions {
         if (data.startsWith(IMPLEMENT_METHODS))
             return resolveImplementation(action, data.substring(IMPLEMENT_METHODS.length()));
 
+        if (data.startsWith(ADD_CAST)) {
+            for (TextEditorDiagnostic diagnostic : currentDiagnostics(action.diagnostics())) {
+                TextRange range = diagnostic.location().range();
+                if (!JavaSemanticRules.INCOMPATIBLE_ASSIGNMENT.id().equals(diagnostic.code())
+                    || !data.equals(ADD_CAST + range.start))
+                    continue;
+
+                CastFix fix = assignmentCast(range);
+                if (fix != null)
+                    return action.withEdit(WorkspaceEdit.builder(action.title()).replace(snapshot, fix.edit()).build());
+            }
+
+            return action.asUnavailable("The assignment no longer needs this cast");
+        }
+
         return action.asUnavailable("Unsupported action");
+    }
+
+    private @Nullable CastFix assignmentCast(TextRange range) {
+        SyntaxNode site = assignmentAt(root(), range);
+        if (site == null)
+            return null;
+
+        JavaRuleContext rules = resolution();
+        SyntaxNode value;
+        Type target;
+        if (site.kind().equals(JavaSyntaxKinds.VARIABLE_DECLARATOR)) {
+            value = rules.firstDirectExpressionChild(site);
+            target = rules.declaredTypeOfVariable(site);
+        } else {
+            List<SyntaxNode> operands = rules.directExpressionChildren(site);
+            if (operands.size() != 2 || !rules.hasOperatorToken(site, JavaTokenType.EQUALS))
+                return null;
+
+            value = operands.getLast();
+            target = rules.inferredType(operands.getFirst()).orElse(null);
+        }
+
+        if (value == null || target == null)
+            return null;
+
+        SyntaxNode unwrapped = rules.unwrapTransparentExpression(value);
+        Type source = unwrapped == null ? null : rules.inferredType(unwrapped).orElse(null);
+        if (source == null || rules.isAssignable(target, source, site))
+            return null;
+
+        String castType = castType(rules, target, source, site);
+        SyntaxToken first = expressionEdge(value, false);
+        SyntaxToken last = expressionEdge(value, true);
+        if (castType == null || first == null || last == null)
+            return null;
+
+        var expression = new TextRange(first.start(), last.end());
+        String operand = snapshot.text().substring(expression.start, expression.end);
+        String grouped = switch (value.kind().id()) {
+            case "JAVA_NAME_EXPRESSION", "JAVA_LITERAL_EXPRESSION", "JAVA_PARENTHESIZED_EXPRESSION",
+                "JAVA_FIELD_ACCESS_EXPRESSION", "JAVA_METHOD_INVOCATION_EXPRESSION",
+                "JAVA_ARRAY_ACCESS_EXPRESSION", "JAVA_CLASS_INSTANCE_CREATION_EXPRESSION" -> operand;
+            default -> "(" + operand + ")";
+        };
+
+        return new CastFix(castType, new TextReplacement(expression, "(" + castType + ") " + grouped));
+    }
+
+    private static @Nullable String castType(JavaRuleContext rules, Type target, Type source, SyntaxNode site) {
+        if (target.kind() == JavaTypes.Kind.PRIMITIVE && source.kind() == JavaTypes.Kind.PRIMITIVE)
+            return NUMERIC_PRIMITIVES.contains(target.displayName())
+                && NUMERIC_PRIMITIVES.contains(source.displayName())
+                    ? target.displayName()
+                    : null;
+
+        if (!(target instanceof JavaTypes.DeclaredType destination) || !destination.typeArguments().isEmpty()
+            || !(source instanceof JavaTypes.DeclaredType origin) || !origin.typeArguments().isEmpty())
+            return null;
+
+        String from = rules.resolveQualifiedTypeName(origin.displayName(), site);
+        String to = rules.resolveQualifiedTypeName(destination.displayName(), site);
+        if (from == null || to == null || from.equals(to) || !rules.isTypeHierarchyKnown(to)
+            || !rules.isTypeHierarchyKnown(from) || !rules.isSubtype(to, from) || !rules.isTypeAccessible(to, site))
+            return null;
+
+        String simple = rules.simpleTypeName(to);
+        return to.equals(rules.resolveQualifiedTypeName(simple, site)) ? simple : to.replace('$', '.');
+    }
+
+    private @Nullable SyntaxNode assignmentAt(SyntaxNode node, TextRange range) {
+        context.checkActive();
+        if (node.start() > range.start || node.end() < range.end)
+            return null;
+
+        if (node.start() == range.start && node.end() == range.end
+            && (node.kind().equals(JavaSyntaxKinds.VARIABLE_DECLARATOR)
+                || node.kind().equals(JavaSyntaxKinds.ASSIGNMENT_EXPRESSION)))
+            return node;
+
+        for (SyntaxNode child : node.children()) {
+            SyntaxNode site = assignmentAt(child, range);
+            if (site != null)
+                return site;
+        }
+
+        return null;
+    }
+
+    private static @Nullable SyntaxToken expressionEdge(SyntaxNode node, boolean fromEnd) {
+        if (node.width() == 0)
+            return null;
+
+        if (node instanceof SyntaxToken token)
+            return JavaSemanticAnalyzer.isTriviaToken(token) ? null : token;
+
+        for (SyntaxNode child : fromEnd ? node.children().reversed() : node.children()) {
+            SyntaxToken edge = expressionEdge(child, fromEnd);
+            if (edge != null)
+                return edge;
+        }
+
+        return null;
+    }
+
+    private record CastFix(String type, TextReplacement edit) {
     }
 
     private void discoverImplementations(
@@ -499,13 +635,18 @@ public final class JavaCodeActions {
     }
 
     private boolean resolves(Reference reference) {
+        JavaRuleContext rules = resolution();
+        return rules.resolvedSymbol(reference.node()).isPresent()
+            || !reference.name().equals(rules.resolveQualifiedTypeName(reference.name(), reference.node()));
+    }
+
+    private JavaRuleContext resolution() {
         if (resolution == null) {
             var model = JavaSemanticAnalyzer.analyzeFacts(tree(), symbols(), context::checkActive);
             resolution = new JavaRuleContext(snapshot.uri(), snapshot.text(), model, symbols(), context::checkActive);
         }
 
-        return resolution.resolvedSymbol(reference.node()).isPresent()
-            || !reference.name().equals(resolution.resolveQualifiedTypeName(reference.name(), reference.node()));
+        return resolution;
     }
 
     private static boolean isType(JavaSymbolIndex index, String qualifiedName) {

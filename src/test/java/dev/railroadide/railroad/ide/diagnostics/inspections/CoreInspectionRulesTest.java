@@ -237,8 +237,6 @@ public class CoreInspectionRulesTest {
         assertRuleIds(new CoreAssertionCanBeReplacedWithIfStatementInspection(),
             Set.of("SEM_ASSERTION_CAN_BE_REPLACED_WITH_IF_STATEMENT"));
         assertRuleIds(new CoreAssertionWithSideEffectsInspection(), Set.of("SEM_ASSERTION_WITH_SIDE_EFFECTS"));
-        assertRuleIds(new CoreFeatureEnvyInspection(),
-            Set.of("SEM_FEATURE_ENVY_MANIPULATE", "SEM_FEATURE_ENVY_TIGHTLY_COUPLED"));
         assertRuleIds(new CoreInitializationInspection(), Set.of(
             "SEM_OVERRIDABLE_METHOD_DURING_CONSTRUCTION",
             "SEM_OVERRIDDEN_METHOD_DURING_CONSTRUCTION"));
@@ -2207,94 +2205,24 @@ public class CoreInspectionRulesTest {
     }
 
     @Test
-    public void coreFeatureEnvyRuleEmitsManipulateDiagnostic() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreFeatureEnvyInspection(), """
-            class Host {
-                void envy(External ext) {
-                    ext.a = 1;
-                    ext.b = 2;
-                    ext.c = 3;
+    public void coreRulesDoNotReportFeatureEnvyForCoordinatingAnotherObject() {
+        var model = JavaSemanticAnalyzer.analyze("""
+            class Coordinator {
+                void update(Target target) {
+                    target.first();
+                    target.second();
+                    target.third();
                 }
             }
-            class External {
-                int a, b, c;
+            class Target {
+                void first() {}
+                void second() {}
+                void third() {}
             }
             """);
 
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_FEATURE_ENVY_MANIPULATE".equals(d.code())),
-            "Expected SEM_FEATURE_ENVY_MANIPULATE diagnostic");
-    }
-
-    @Test
-    public void coreFeatureEnvyRuleEmitsTightlyCoupledDiagnostic() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreFeatureEnvyInspection(), """
-            class Host {
-                void envy(External ext) {
-                    ext.doA();
-                    ext.doB();
-                    ext.doC();
-                }
-            }
-            class External {
-                void doA() {}
-                void doB() {}
-                void doC() {}
-            }
-            """);
-
-        assertTrue(diagnostics.stream().anyMatch(d -> "SEM_FEATURE_ENVY_TIGHTLY_COUPLED".equals(d.code())),
-            "Expected SEM_FEATURE_ENVY_TIGHTLY_COUPLED diagnostic");
-    }
-
-    @Test
-    public void coreFeatureEnvyRuleDoesNotEmitDiagnosticForStaticMembers() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreFeatureEnvyInspection(), """
-            class Host {
-                void ok(External ext) {
-                    External.doA();
-                    External.doB();
-                    External.doC();
-                }
-            }
-            class External {
-                static void doA() {}
-                static void doB() {}
-                static void doC() {}
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> d.code().startsWith("SEM_FEATURE_ENVY")));
-    }
-
-    @Test
-    public void coreFeatureEnvyRuleDoesNotEmitDiagnosticForLibraryTypes() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreFeatureEnvyInspection(), """
-            class Host {
-                void ok(java.util.List<String> list) {
-                    list.add("a");
-                    list.add("b");
-                    list.add("c");
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> d.code().startsWith("SEM_FEATURE_ENVY")));
-    }
-
-    @Test
-    public void coreFeatureEnvyRuleDoesNotEmitDiagnosticForOwnMembers() {
-        List<SemanticDiagnostic> diagnostics = runProvider(new CoreFeatureEnvyInspection(), """
-            class Host {
-                int a, b, c;
-                void ok() {
-                    a = 1;
-                    b = 2;
-                    c = 3;
-                }
-            }
-            """);
-
-        assertFalse(diagnostics.stream().anyMatch(d -> d.code().startsWith("SEM_FEATURE_ENVY")));
+        assertFalse(
+            model.diagnostics().stream().anyMatch(diagnostic -> diagnostic.code().startsWith("SEM_FEATURE_ENVY")));
     }
 
     @Test
@@ -2502,11 +2430,20 @@ public class CoreInspectionRulesTest {
     }
 
     @Test
-    public void realFeatureEnvyMapEntryStreamChainRetainsItsKeyType() throws Exception {
+    public void mapEntryStreamChainAndRealSourcesRetainTheirTypes() throws Exception {
         Path sourceRoot = Path.of("src/main/java").toAbsolutePath().normalize();
-        Path sourceFile = sourceRoot.resolve(
-            "dev/railroadide/railroad/ide/diagnostics/inspections/CoreFeatureEnvyInspection.java");
-        String source = Files.readString(sourceFile);
+        Path sourceFile = sourceRoot.resolve("MapEntryExample.java");
+        String source = """
+            class MapEntryExample {
+                String highest(java.util.Map<String, Integer> counts) {
+                    String name = counts.entrySet().stream()
+                        .max(java.util.Map.Entry.comparingByValue())
+                        .map(java.util.Map.Entry::getKey)
+                        .orElse(null);
+                    return name;
+                }
+            }
+            """;
         JavaSymbolIndex symbolIndex = new CompositeJavaSymbolIndex(List.of(
             new JavaProjectSemanticIndexer().build(sourceRoot),
             JavaJdkSymbolIndex.fromCurrentRuntime()));

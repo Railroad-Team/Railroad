@@ -14,6 +14,7 @@ import java.util.List;
  * @param detail supplementary text shown at the trailing edge, such as a return type
  * @param kind symbol kind used to identify the suggestion visually
  * @param hasParameters whether the selected method declares any parameters
+ * @param staticMember whether the suggestion represents a static member
  * @param template declaration inserted in place of {@link #insertText()}, or {@code null} to insert the name
  */
 public record CompletionItem(
@@ -23,6 +24,7 @@ public record CompletionItem(
     String detail,
     Kind kind,
     boolean hasParameters,
+    boolean staticMember,
     @Nullable Template template
 ) {
     /**
@@ -123,7 +125,7 @@ public record CompletionItem(
      * @param displayText provider-supplied label
      */
     public CompletionItem(String insertText, String displayText) {
-        this(insertText, displayText, "", "", Kind.TEXT, false, null);
+        this(insertText, displayText, "", "", Kind.TEXT, false, false, null);
     }
 
     /**
@@ -133,7 +135,7 @@ public record CompletionItem(
      * @return the keyword suggestion
      */
     public static CompletionItem keyword(String word) {
-        return new CompletionItem(word, word, "", "", Kind.KEYWORD, false, null);
+        return new CompletionItem(word, word, "", "", Kind.KEYWORD, false, false, null);
     }
 
     /**
@@ -142,12 +144,12 @@ public record CompletionItem(
      * @param name method name to insert
      * @param parameters formatted parameter list without parentheses
      * @param returnType return type displayed beside the signature
-     * @param isStatic whether the method is static
+     * @param staticMember whether the method is static
      * @return a method suggestion
      */
-    public static CompletionItem method(String name, String parameters, String returnType, boolean isStatic) {
-        return new CompletionItem(name, label(name, isStatic), "(" + parameters + ")", returnType, Kind.METHOD,
-            !parameters.isBlank(), null);
+    public static CompletionItem method(String name, String parameters, String returnType, boolean staticMember) {
+        return new CompletionItem(name, name, "(" + parameters + ")", returnType, Kind.METHOD,
+            !parameters.isBlank(), staticMember, null);
     }
 
     /**
@@ -156,12 +158,17 @@ public record CompletionItem(
      * @param name method name or {@code new}
      * @param parameters formatted parameter list without parentheses
      * @param returnType return or constructed type displayed beside the signature
-     * @param isStatic whether the method is static
+     * @param staticMember whether the referenced method is static
      * @return a reference suggestion
      */
-    public static CompletionItem methodReference(String name, String parameters, String returnType, boolean isStatic) {
-        return new CompletionItem(name, label(name, isStatic), "(" + parameters + ")", returnType, Kind.METHOD,
-            !parameters.isBlank(), new Template(name, name.length()));
+    public static CompletionItem methodReference(
+        String name,
+        String parameters,
+        String returnType,
+        boolean staticMember
+    ) {
+        return new CompletionItem(name, name, "(" + parameters + ")", returnType, Kind.METHOD,
+            !parameters.isBlank(), staticMember, new Template(name, name.length()));
     }
 
     /**
@@ -169,22 +176,22 @@ public record CompletionItem(
      *
      * @param name field name to insert
      * @param type declared field type
-     * @param isStatic whether the field is static
+     * @param staticMember whether the field is static
      * @return a field suggestion
      */
-    public static CompletionItem field(String name, String type, boolean isStatic) {
-        return new CompletionItem(name, label(name, isStatic), "", type, Kind.FIELD, false, null);
+    public static CompletionItem field(String name, String type, boolean staticMember) {
+        return new CompletionItem(name, name, "", type, Kind.FIELD, false, staticMember, null);
     }
 
     /**
      * Creates a type suggestion.
      *
      * @param name type name to insert
-     * @param isStatic whether the type is static
+     * @param staticMember whether the type is a static member type
      * @return a type suggestion
      */
-    public static CompletionItem type(String name, boolean isStatic) {
-        return new CompletionItem(name, label(name, isStatic), "", "", Kind.TYPE, false, null);
+    public static CompletionItem type(String name, boolean staticMember) {
+        return new CompletionItem(name, name, "", "", Kind.TYPE, false, staticMember, null);
     }
 
     /**
@@ -198,11 +205,7 @@ public record CompletionItem(
      */
     public static CompletionItem override(String name, String parameters, String declaringType, Template template) {
         return new CompletionItem(name, name, "(" + parameters + ")", declaringType, Kind.OVERRIDE,
-            !parameters.isBlank(), template);
-    }
-
-    private static String label(String name, boolean isStatic) {
-        return isStatic ? "static " + name : name;
+            !parameters.isBlank(), false, template);
     }
 
     /**

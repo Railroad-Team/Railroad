@@ -20,6 +20,8 @@ public class JavaMethodCompletionTest {
             }
             """);
         assertEquals(List.of("read", "read", "reset"), items.stream().map(CompletionItem::insertText).toList());
+        assertEquals(List.of("read", "read", "reset"), items.stream().map(CompletionItem::label).toList());
+        assertEquals(List.of(false, false, true), items.stream().map(CompletionItem::staticMember).toList());
         assertEquals(List.of("()", "(int)", "()"), items.stream().map(CompletionItem::suffix).toList());
         assertEquals("int", items.getFirst().detail());
     }

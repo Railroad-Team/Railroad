@@ -52,6 +52,64 @@ public class JavaCodeActionsTest {
     }
 
     @Test
+    public void offersNumericAndReferenceCastsForReportedAssignments() {
+        String file = "p/Example.java";
+        source(file, """
+            package p;
+            class Example {
+                void use(long count, Object value) {
+                    int size = /* keep */ count + 1;
+                    String name;
+                    name = value;
+                }
+            }
+            """);
+        List<TextEditorDiagnostic> diagnostics = incompatibleAssignments(file);
+        assertEquals(2, diagnostics.size());
+        for (TextEditorDiagnostic diagnostic : diagnostics) {
+            TextRange range = diagnostic.location().range();
+            CodeAction action = single(actions(file, new CodeActionRequest(range, List.of(diagnostic))));
+            String fixed = applied(file, resolve(file, action));
+            switch (action.title()) {
+                case "Cast to int" -> assertTrue(fixed.contains("int size = /* keep */ (int) (count + 1);"), fixed);
+                case "Cast to String" -> assertTrue(fixed.contains("name = (String) value;"), fixed);
+                default -> fail(action.title());
+            }
+
+            assertEquals(List.of(diagnostic), action.diagnostics());
+        }
+    }
+
+    @Test
+    public void skipsImpossibleCastsAndRejectsAnActionFromAnOlderRevision() {
+        String file = "p/Example.java";
+        source(file, """
+            package p;
+            class Example {
+                void use(long count, String text) {
+                    boolean flag = count;
+                    Integer boxed = text;
+                    int size = count;
+                }
+            }
+            """);
+        List<TextEditorDiagnostic> diagnostics = incompatibleAssignments(file);
+        assertEquals(3, diagnostics.size());
+        List<CodeAction> fixes = diagnostics.stream().flatMap(diagnostic -> actions(file,
+            new CodeActionRequest(diagnostic.location().range(), List.of(diagnostic))).stream()).toList();
+        CodeAction cast = single(fixes);
+        assertEquals("Cast to int", cast.title());
+        overlay(file, text(file).replace("int size", "long size"));
+        assertFalse(resolve(file, cast).available());
+    }
+
+    private List<TextEditorDiagnostic> incompatibleAssignments(String file) {
+        return new JavaDiagnosticsProvider(null, null, services::capture).compute(context(file)).value().stream()
+            .filter(diagnostic -> JavaSemanticRules.INCOMPATIBLE_ASSIGNMENT.id().equals(diagnostic.code()))
+            .toList();
+    }
+
+    @Test
     public void reportsMissingMethodsAndImplementsThemFromTheCapturedWorkspace() {
         source("p/Contract.java", """
             package p;

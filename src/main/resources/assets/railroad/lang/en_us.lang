@@ -1468,6 +1468,7 @@ railroad.ide.usages.complete=%s in %s
 railroad.ide.completion.suggestions=Suggestions
 railroad.ide.completion.select=Select
 railroad.ide.completion.insert=Insert
+railroad.ide.completion.static_description=%s (static)
 railroad.ide.usages.one_usage=1 usage
 railroad.ide.usages.usage_count=%d usages
 railroad.ide.usages.one_file=1 file

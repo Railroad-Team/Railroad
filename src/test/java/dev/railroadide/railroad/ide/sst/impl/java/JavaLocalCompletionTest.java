@@ -24,6 +24,7 @@ public class JavaLocalCompletionTest {
         assertEquals(List.of("valueInherited", "valueOwn", "valueShared"),
             items.stream().map(CompletionItem::insertText).toList());
         assertEquals("long", items.get(1).detail());
+        assertEquals(List.of(false, false, true), items.stream().map(CompletionItem::staticMember).toList());
     }
 
     @Test
@@ -40,6 +41,7 @@ public class JavaLocalCompletionTest {
         assertEquals(List.of("valueShadowed", "valueShared"),
             items.stream().map(CompletionItem::insertText).toList());
         assertEquals("long", items.getFirst().detail());
+        assertFalse(items.getFirst().staticMember());
     }
 
     @Test
@@ -54,6 +56,7 @@ public class JavaLocalCompletionTest {
             """);
         assertEquals(List.of("MAX_COUNT", "MAX_VALUE"), items.stream().map(CompletionItem::insertText).toList());
         assertEquals("int", items.getLast().detail());
+        assertTrue(items.stream().allMatch(CompletionItem::staticMember));
         assertEquals(List.of("MIN_VALUE"), values("""
             import static java.lang.Long.*;
             class Example { long read() { return MI/*caret*/; } }

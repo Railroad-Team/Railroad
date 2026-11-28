@@ -37,6 +37,8 @@ public class JavaMethodReferenceCompletionTest {
             """);
         assertTrue(
             items.stream().map(CompletionItem::insertText).toList().containsAll(List.of("load", "reload", "new")));
+        assertEquals(List.of("reload"), items.stream().filter(CompletionItem::staticMember)
+            .map(CompletionItem::label).toList());
     }
 
     @Test

@@ -160,7 +160,8 @@ public class EditorDefinitionNavigationTest {
             return null;
         });
 
-        assertCreatedFileFocused(destination.resolve("Created.java"), "package demo.tools;\n\npublic class Created");
+        assertCreatedFileFocused(destination.resolve("Created.java"),
+            "package demo.tools;\n\npublic class Created {\n\n}\n");
     }
 
     @Test
@@ -173,8 +174,9 @@ public class EditorDefinitionNavigationTest {
             return null;
         });
 
-        assertTrue(Files.readString(root.resolve("Unpackaged.java")).startsWith("public class Unpackaged"));
-        assertCreatedFileFocused(destination.resolve("Packaged.java"), "package demo;\n\npublic class Packaged");
+        assertEquals("public class Unpackaged {\n\n}\n", Files.readString(root.resolve("Unpackaged.java")));
+        assertCreatedFileFocused(destination.resolve("Packaged.java"),
+            "package demo;\n\npublic class Packaged {\n\n}\n");
     }
 
     @Test
@@ -185,7 +187,6 @@ public class EditorDefinitionNavigationTest {
         });
 
         Path file = directory.resolve("notes.txt");
-        assertEquals("", Files.readString(file));
         assertCreatedFileFocused(file, "");
     }
 
@@ -217,9 +218,9 @@ public class EditorDefinitionNavigationTest {
         submit.get(10, TimeUnit.SECONDS);
     }
 
-    private void assertCreatedFileFocused(Path file, String expectedPrefix) throws Exception {
+    private void assertCreatedFileFocused(Path file, String expectedContent) throws Exception {
         String text = Files.readString(file);
-        assertTrue(text.startsWith(expectedPrefix), () -> "Unexpected new file content: " + text);
+        assertEquals(expectedContent, text);
         onFx(() -> {
             EditorTab tab = Services.EDITOR_TAB_MANAGER.activeTab().orElseThrow();
             TextEditorPane editor = tab.view().activeEditor();

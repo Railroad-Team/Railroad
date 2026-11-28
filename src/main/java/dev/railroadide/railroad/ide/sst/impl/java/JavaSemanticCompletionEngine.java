@@ -127,6 +127,7 @@ public final class JavaSemanticCompletionEngine {
 
         var analysis = JavaSemanticAnalyzer.analyzeMemberCompletion(tree, receiver, projectIndex, activityCheck);
         SemanticModel model = analysis.model();
+        var rules = new JavaRuleContext(tree.documentUri(), document, model, projectIndex, activityCheck);
         String currentPackage = lookup.currentPackageName(tree.root());
         Map<String, CompletionItem> itemsByKey = new LinkedHashMap<>();
         Set<String> visited = new LinkedHashSet<>();
@@ -135,7 +136,7 @@ public final class JavaSemanticCompletionEngine {
             if (target == null || target.ownerQualifiedName() == null || target.ownerQualifiedName().isBlank())
                 return null;
 
-            collectMembersRecursive(model, projectIndex, target.ownerQualifiedName(), target.staticContext(),
+            collectMembersRecursive(rules, projectIndex, target.ownerQualifiedName(), target.staticContext(),
                 currentPackage, itemsByKey, visited);
             if (target.staticContext()) {
                 for (CompletionItem item : JavaTypeCompletion.memberTypes(model, access, target.ownerQualifiedName(),
@@ -145,7 +146,7 @@ public final class JavaSemanticCompletionEngine {
             }
         } else {
             for (String bound : analysis.receiverBounds()) {
-                collectMembersRecursive(model, projectIndex, bound, false, currentPackage, itemsByKey, visited);
+                collectMembersRecursive(rules, projectIndex, bound, false, currentPackage, itemsByKey, visited);
             }
         }
 
@@ -203,7 +204,7 @@ public final class JavaSemanticCompletionEngine {
 
                 String label = parameters + " ->";
                 String insertion = label + " ";
-                return new CompletionItem(label, label, "", "", CompletionItem.Kind.TEXT, false,
+                return new CompletionItem(label, label, "", "", CompletionItem.Kind.TEXT, false, false,
                     new CompletionItem.Template(insertion, insertion.length()));
             }).toList();
         return items.isEmpty() ? null : new CompletionResult(triggerAt + 1, items);
@@ -575,7 +576,7 @@ public final class JavaSemanticCompletionEngine {
     }
 
     private void collectMembersRecursive(
-        SemanticModel model,
+        JavaRuleContext rules,
         @Nullable JavaSymbolIndex projectIndex,
         String ownerQualifiedName,
         boolean staticContext,
@@ -586,7 +587,8 @@ public final class JavaSemanticCompletionEngine {
         if (!visitedOwners.add(ownerQualifiedName))
             return;
 
-        collectLocalMembers(model.syntaxTree().root(), model, ownerQualifiedName, out);
+        SemanticModel model = rules.semanticModel();
+        collectLocalMembers(model.syntaxTree().root(), rules, ownerQualifiedName, out);
         ClassStub binary = lookup.lookupBinaryClassStub(ownerQualifiedName, projectIndex);
         if (binary == null) {
             collectProjectMembers(projectIndex, ownerQualifiedName, staticContext, out);
@@ -596,16 +598,17 @@ public final class JavaSemanticCompletionEngine {
 
         for (String superType : directSuperTypes(ownerQualifiedName, model, projectIndex)) {
             ActivityCheckpoint.poll(activityCheck);
-            collectMembersRecursive(model, projectIndex, superType, staticContext, currentPackage, out, visitedOwners);
+            collectMembersRecursive(rules, projectIndex, superType, staticContext, currentPackage, out, visitedOwners);
         }
     }
 
     private void collectLocalMembers(
         SyntaxNode node,
-        SemanticModel model,
+        JavaRuleContext rules,
         String ownerQualifiedName,
         Map<String, CompletionItem> out
     ) {
+        SemanticModel model = rules.semanticModel();
         Symbol declared = model.declaredSymbol(node).orElse(null);
         if (declared != null) {
             String declarationOwnerQualifiedName = ownerQualifiedName(declared.qualifiedName().orElse(null));
@@ -615,13 +618,13 @@ public final class JavaSemanticCompletionEngine {
                         out,
                         declared.simpleName(),
                         typeOfFieldSymbol(declared, model).displayName(),
-                        isStaticDeclaration(node));
+                        Modifier.isStatic(rules.symbolModifiers(declared)));
                     case JavaSymbolKind.METHOD -> addMethodItem(
                         out,
                         declared.simpleName(),
                         parameterTypesFromDeclaration(node),
                         returnTypeFromMethodDeclaration(node),
-                        isStaticDeclaration(node));
+                        Modifier.isStatic(rules.symbolModifiers(declared)));
                     default -> {
                     }
                 }
@@ -630,7 +633,7 @@ public final class JavaSemanticCompletionEngine {
 
         for (SyntaxNode child : node.children()) {
             ActivityCheckpoint.poll(activityCheck);
-            collectLocalMembers(child, model, ownerQualifiedName, out);
+            collectLocalMembers(child, rules, ownerQualifiedName, out);
         }
     }
 
@@ -785,14 +788,6 @@ public final class JavaSemanticCompletionEngine {
             .map(String::trim)
             .filter(part -> !part.isEmpty())
             .toList();
-    }
-
-    private boolean isStaticDeclaration(SyntaxNode declaration) {
-        if (JavaSemanticAnalyzer.hasTokenKind(declaration, JavaTokenType.STATIC_KEYWORD))
-            return true;
-
-        SyntaxNode parent = declaration.parent().orElse(null);
-        return parent != null && JavaSemanticAnalyzer.hasTokenKind(parent, JavaTokenType.STATIC_KEYWORD);
     }
 
     private boolean isAccessible(int modifiers, String declaringPackage, String currentPackage) {
