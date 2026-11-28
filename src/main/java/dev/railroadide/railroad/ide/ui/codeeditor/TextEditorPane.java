@@ -853,7 +853,7 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
             if (event.getCode() == KeyCode.TAB) {
                 event.consume();
 
-                if (!event.isShiftDown() && isEditable() && getSelection().getLength() == 0 && tryExpandLiveTemplate())
+                if (isEditable() && handleTabBeforeIndentation(event.isShiftDown()))
                     return;
 
                 if (event.isShiftDown()) {
@@ -923,11 +923,13 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
     }
 
     /**
-     * Expands a live template whose key was typed before the caret, when Tab is pressed without a selection.
+     * Lets a subclass handle Tab or Shift+Tab before it changes indentation, for example to expand a live template
+     * or move between its tab stops.
      *
-     * @return whether a template was expanded, in which case Tab does not indent
+     * @param backwards whether Shift was held
+     * @return whether Tab was handled, in which case the indentation is left unchanged
      */
-    protected boolean tryExpandLiveTemplate() {
+    protected boolean handleTabBeforeIndentation(boolean backwards) {
         return false;
     }
 

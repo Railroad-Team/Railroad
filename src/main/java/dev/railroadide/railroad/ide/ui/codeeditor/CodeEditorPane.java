@@ -138,6 +138,8 @@ public class CodeEditorPane extends TextEditorPane {
     // region Completion state
     protected final List<CompletionItem> completionCandidates = new ArrayList<>();
     protected volatile int completionReplacementStart = -1;
+    private @Nullable TemplateSession templateSession;
+    private boolean mirroringTemplateStop;
     protected final AtomicInteger completionGeneration = new AtomicInteger();
     protected final AtomicReference<Popup> activeCompletionPopup = new AtomicReference<>(null);
     protected final AtomicReference<RRListView<CompletionItem>> activeCompletionList = new AtomicReference<>(null);
@@ -1774,6 +1776,7 @@ public class CodeEditorPane extends TextEditorPane {
         if (!supportsCompletion())
             return;
 
+        subscriptions.add(plainTextChanges().subscribe(this::trackTemplateEdit));
         subscriptions.add(plainTextChanges().subscribe(this::showAutocomplete));
 
         setOnMouseClicked(event -> hideAutoComplete());
@@ -1798,6 +1801,10 @@ public class CodeEditorPane extends TextEditorPane {
 
     private void handleCompletionKey(KeyEvent event) {
         if (event.getCode() == KeyCode.ESCAPE) {
+            if (activeCompletionPopup.get() == null) {
+                templateSession = null;
+            }
+
             hideAutoComplete();
             return;
         }
@@ -1827,7 +1834,78 @@ public class CodeEditorPane extends TextEditorPane {
     }
 
     @Override
-    protected boolean tryExpandLiveTemplate() {
+    protected boolean handleTabBeforeIndentation(boolean backwards) {
+        TemplateSession session = templateSession;
+        if (session != null) {
+            if (session.containsInCurrent(getCaretPosition()) && session.containsInCurrent(getAnchor())) {
+                hideAutoComplete();
+                if (backwards) {
+                    session.previous();
+                } else if (!session.next()) {
+                    templateSession = null;
+                    moveTo(session.endOffset());
+                    requestFollowCaret();
+                    return true;
+                }
+
+                selectTemplateStop(session);
+                return true;
+            }
+
+            templateSession = null;
+        }
+
+        return !backwards && getSelection().getLength() == 0 && tryExpandLiveTemplate();
+    }
+
+    private void selectTemplateStop(TemplateSession session) {
+        TemplateSession.Range range = session.currentRange();
+        selectRange(range.start(), range.end());
+        requestFollowCaret();
+    }
+
+    private void trackTemplateEdit(PlainTextChange change) {
+        TemplateSession session = templateSession;
+        if (session == null || mirroringTemplateStop)
+            return;
+
+        if (!session.edit(change.getPosition(), change.getRemoved().length(), change.getInserted().length())) {
+            templateSession = null;
+            return;
+        }
+
+        if (!session.linkedRanges().isEmpty()) {
+            Platform.runLater(() -> mirrorTemplateStop(session));
+        }
+    }
+
+    private void mirrorTemplateStop(TemplateSession session) {
+        if (templateSession != session || codeEditorClosed)
+            return;
+
+        TemplateSession.Range current = session.currentRange();
+        String value = getText(current.start(), current.end());
+        int anchor = getAnchor() - current.start();
+        int caret = getCaretPosition() - current.start();
+        mirroringTemplateStop = true;
+        try {
+            List<TemplateSession.Range> linked = session.linkedRanges();
+            for (int index = 0; index < linked.size(); index++) {
+                TemplateSession.Range range = session.linkedRanges().get(index);
+                if (!getText(range.start(), range.end()).equals(value)) {
+                    replaceText(range.start(), range.end(), value);
+                    session.replaceLinked(index, value.length());
+                }
+            }
+        } finally {
+            mirroringTemplateStop = false;
+        }
+
+        int start = session.currentRange().start();
+        selectRange(start + anchor, start + caret);
+    }
+
+    private boolean tryExpandLiveTemplate() {
         int caret = getCaretPosition();
         if (codeEditorClosed || providerLifetime.isCancellationRequested() || completionReplacementStart < 0
             || completionReplacementStart > caret || caret != completionPrefixEnd)
@@ -1849,11 +1927,11 @@ public class CodeEditorPane extends TextEditorPane {
         if (event.isConsumed())
             return;
 
-        boolean plainTab = event.getCode() == KeyCode.TAB
-            && !event.isShiftDown() && !event.isControlDown()
-            && !event.isAltDown() && !event.isMetaDown();
+        boolean tab = event.getCode() == KeyCode.TAB && !event.isControlDown() && !event.isAltDown()
+            && !event.isMetaDown();
+        boolean plainTab = tab && !event.isShiftDown();
 
-        if (plainTab && getSelection().getLength() == 0 && tryExpandLiveTemplate()) {
+        if (tab && handleTabBeforeIndentation(event.isShiftDown())) {
             event.consume();
             return;
         }
@@ -2079,6 +2157,7 @@ public class CodeEditorPane extends TextEditorPane {
     }
 
     private void insertTemplateCompletion(CompletionItem.Template template, int start, int caret) {
+        templateSession = null;
         String line = getParagraph(getCurrentParagraph()).getText();
         int column = getCaretColumn();
         int wordEnd = column;
@@ -2117,7 +2196,22 @@ public class CodeEditorPane extends TextEditorPane {
             getUndoManager().preventMerge();
         }
 
-        moveTo(start + shift + caretOffset);
+        int base = start + shift;
+        if (template.stops().isEmpty()) {
+            moveTo(base + caretOffset);
+            return;
+        }
+
+        List<List<TemplateSession.Range>> stops = template.stops().stream()
+            .map(stop -> stop.offsets().stream()
+                .map(offset -> new TemplateSession.Range(
+                    base + expandTemplate(template.text().substring(0, offset), lineIndent, unit).length(),
+                    base + expandTemplate(template.text().substring(0, offset + stop.length()), lineIndent, unit)
+                        .length()))
+                .toList())
+            .toList();
+        templateSession = new TemplateSession(stops, base + caretOffset);
+        selectTemplateStop(templateSession);
     }
 
     private static String expandTemplate(String template, String lineIndent, String indentationUnit) {

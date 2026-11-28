@@ -471,6 +471,79 @@ public class CodeEditorCompletionRequestTest {
                 assertEquals(prefix + "System.out.println();" + suffix, editor.getText());
                 assertEquals(prefix.length() + "System.out.println(".length(), editor.getCaretPosition());
                 assertNull(editor.activeCompletionPopup.get());
+
+                editor.insertText(editor.getCaretPosition(), "value");
+                editor.press(KeyCode.TAB, false);
+                assertEquals(prefix + "System.out.println(value);" + suffix, editor.getText());
+                assertEquals(prefix.length() + "System.out.println(value);".length(), editor.getCaretPosition());
+                return null;
+            });
+        }
+    }
+
+    @Test
+    public void tabVisitsTemplateStopsAndMirrorsEditsIntoLinkedOccurrences() throws Exception {
+        String prefix = "class Example { void run() { ";
+        String suffix = " } }";
+        try (Fixture fixture = openJava(prefix + suffix, prefix.length(), "f")) {
+            TestEditor editor = fixture.editor;
+            onFx(() -> {
+                editor.insertText(editor.getCaretPosition(), "ori");
+                editor.press(KeyCode.TAB, false);
+                assertTrue(editor.getText().startsWith(prefix + "for (int i = 0; i < ; i++) {\n"), editor.getText());
+                assertEquals("i", editor.getSelectedText());
+                assertEquals(prefix.length() + "for (int ".length(), editor.getSelection().getStart());
+
+                editor.replaceSelection("index");
+                return null;
+            });
+
+            onFx(() -> {
+                String loop = "for (int index = 0; index < ; index++) {\n";
+                assertTrue(editor.getText().startsWith(prefix + loop), editor.getText());
+                assertEquals(prefix.length() + "for (int index".length(), editor.getCaretPosition());
+
+                editor.press(KeyCode.TAB, false);
+                assertEquals(prefix.length() + "for (int index = 0; index < ".length(), editor.getCaretPosition());
+                assertEquals(0, editor.getSelection().getLength());
+
+                editor.insertText(editor.getCaretPosition(), "limit");
+                return null;
+            });
+
+            onFx(() -> {
+                String loop = "for (int index = 0; index < limit; index++) {\n";
+                assertTrue(editor.getText().startsWith(prefix + loop), editor.getText());
+
+                editor.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.TAB, true, false, false, false));
+                assertEquals("index", editor.getSelectedText());
+                editor.press(KeyCode.TAB, false);
+                editor.press(KeyCode.TAB, false);
+                assertEquals(editor.getText().indexOf("\n}", prefix.length()), editor.getCaretPosition());
+                assertTrue(editor.getText().endsWith("\n}" + suffix), editor.getText());
+                return null;
+            });
+        }
+    }
+
+    @Test
+    public void editingOutsideTheCurrentStopEndsTheTemplateSoTabIndentsAgain() throws Exception {
+        String prefix = "class Example { void run() { ";
+        String suffix = " } }";
+        try (Fixture fixture = openJava(prefix + suffix, prefix.length(), "s")) {
+            TestEditor editor = fixture.editor;
+            onFx(() -> {
+                editor.insertText(editor.getCaretPosition(), "out");
+                editor.press(KeyCode.TAB, false);
+                String expanded = prefix + "System.out.println();" + suffix;
+                assertEquals(expanded, editor.getText());
+
+                editor.insertText(0, "// ");
+                editor.moveTo(("// " + prefix + "System.out.println(").length());
+                editor.press(KeyCode.TAB, false);
+                assertNotEquals("// " + expanded, editor.getText());
+                assertTrue(editor.getText().startsWith("// " + prefix + "System.out.println("), editor.getText());
+                assertTrue(editor.getText().endsWith(");" + suffix), editor.getText());
                 return null;
             });
         }

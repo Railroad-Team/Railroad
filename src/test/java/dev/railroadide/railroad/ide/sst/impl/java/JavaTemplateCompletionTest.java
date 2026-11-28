@@ -18,13 +18,28 @@ public class JavaTemplateCompletionTest {
     }
 
     @Test
-    public void expandsSoutToAPrintStatementWithTheCaretInsideTheParentheses() {
+    public void expandsSoutToAPrintStatementWithATabStopInsideTheParentheses() {
         CompletionItem sout = template(complete("class Example { void run() { sout| } }"), "sout");
         assertNotNull(sout);
         assertEquals(CompletionItem.Kind.TEMPLATE, sout.kind());
         assertNotNull(sout.template());
         assertEquals("System.out.println();", sout.template().text());
-        assertEquals("System.out.println(".length(), sout.template().caretOffset());
+        assertEquals(List.of(new CompletionItem.TabStop(List.of("System.out.println(".length()), 0)),
+            sout.template().stops());
+        assertEquals("System.out.println();".length(), sout.template().caretOffset());
+    }
+
+    @Test
+    public void offersPostfixForOnlyOnIterableReceivers() {
+        String iterable = "abstract class Bag implements Iterable<String> { } "
+            + "class Example { void run(Bag values) { values.| } }";
+        String item = "class Item { } class Example { void run(Item item) { item.| } }";
+
+        CompletionItem forEach = template(complete(iterable), "for");
+        assertNotNull(forEach);
+        assertNotNull(forEach.template());
+        assertEquals("for (var item : values) {\n\t\n}", forEach.template().text());
+        assertNull(template(complete(item), "for"));
     }
 
     @Test

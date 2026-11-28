@@ -72,18 +72,27 @@ public record CompletionItem(
      * @param insertions further text inserted before the replacement, such as imports, in ascending offset order
      * @param replacementStart UTF-16 offset in the requested document at which the replaced text begins, at or before
      *            the completion's replacement start, or {@code -1} to replace from the completion's replacement start
+     * @param stops places within {@code text} visited in order with Tab before the caret moves to
+     *            {@code caretOffset}, or an empty list to place the caret there directly
      */
-    public record Template(String text, int caretOffset, List<Insertion> insertions, int replacementStart) {
+    public record Template(
+        String text,
+        int caretOffset,
+        List<Insertion> insertions,
+        int replacementStart,
+        List<TabStop> stops
+    ) {
         /**
-         * Validates the caret offset, the replacement start and the order of the additional insertions.
+         * Validates the caret offset, the replacement start, the tab stops and the order of the additional insertions.
          *
          * @param text template text using LF line separators
          * @param caretOffset offset within {@code text} at which the caret is placed after insertion
          * @param insertions further text inserted before the replacement, in ascending offset order
          * @param replacementStart UTF-16 offset at which the replaced text begins, or {@code -1} for the completion's
          *            replacement start
-         * @throws IllegalArgumentException if the caret lies outside the text, the replacement start is below
-         *             {@code -1} or insertions share or reverse offsets
+         * @param stops places within {@code text} visited in order with Tab
+         * @throws IllegalArgumentException if the caret or a tab stop lies outside the text, the replacement start is
+         *             below {@code -1} or insertions share or reverse offsets
          */
         public Template {
             if (caretOffset < 0 || caretOffset > text.length())
@@ -97,6 +106,12 @@ public record CompletionItem(
                 if (insertions.get(index).offset() <= insertions.get(index - 1).offset())
                     throw new IllegalArgumentException("Template insertions must have ascending offsets");
             }
+
+            stops = List.copyOf(stops);
+            for (TabStop stop : stops) {
+                if (stop.offsets().getLast() + stop.length() > text.length())
+                    throw new IllegalArgumentException("Template tab stop is outside the text");
+            }
         }
 
         /**
@@ -107,7 +122,7 @@ public record CompletionItem(
          * @param insertions further text inserted before the replacement, in ascending offset order
          */
         public Template(String text, int caretOffset, List<Insertion> insertions) {
-            this(text, caretOffset, insertions, -1);
+            this(text, caretOffset, insertions, -1, List.of());
         }
 
         /**
@@ -118,6 +133,35 @@ public record CompletionItem(
          */
         public Template(String text, int caretOffset) {
             this(text, caretOffset, List.of());
+        }
+    }
+
+    /**
+     * A place in a template's text that is selected for editing when it is reached with Tab.
+     * <p>
+     * Every occurrence initially holds the same text, and editing the first occurrence repeats the edit in the
+     * others.
+     *
+     * @param offsets offsets within the template text at which the occurrences begin, in ascending order
+     * @param length length of the initial text of each occurrence
+     */
+    public record TabStop(List<Integer> offsets, int length) {
+        /**
+         * Validates the occurrences.
+         *
+         * @param offsets offsets within the template text at which the occurrences begin, in ascending order
+         * @param length length of the initial text of each occurrence
+         * @throws IllegalArgumentException if there is no occurrence, the length is negative or occurrences overlap
+         */
+        public TabStop {
+            offsets = List.copyOf(offsets);
+            if (offsets.isEmpty() || length < 0 || offsets.getFirst() < 0)
+                throw new IllegalArgumentException("Tab stop needs at least one occurrence and a valid length");
+
+            for (int index = 1; index < offsets.size(); index++) {
+                if (offsets.get(index) < offsets.get(index - 1) + Math.max(1, length))
+                    throw new IllegalArgumentException("Tab stop occurrences must not overlap");
+            }
         }
     }
 

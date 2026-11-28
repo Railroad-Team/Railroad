@@ -10,6 +10,7 @@ import dev.railroadide.railroad.utility.NameMatcher;
 import org.jspecify.annotations.Nullable;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -18,9 +19,14 @@ import java.util.Set;
 public final class JavaTemplateCompletion {
     private static final List<LiveTemplate> TEMPLATES = List.of(
         new LiveTemplate("sout", "System.out.println()", "System.out.println($EXPR$);$END$",
-            Set.of(LiveTemplate.Context.STATEMENT, LiveTemplate.Context.POSTFIX), null),
+            Set.of(LiveTemplate.Context.STATEMENT, LiveTemplate.Context.POSTFIX), null, Map.of()),
         new LiveTemplate("serr", "System.err.println()", "System.err.println($EXPR$);$END$",
-            Set.of(LiveTemplate.Context.STATEMENT, LiveTemplate.Context.POSTFIX), null));
+            Set.of(LiveTemplate.Context.STATEMENT, LiveTemplate.Context.POSTFIX), null, Map.of()),
+        new LiveTemplate("fori", "for (int i = 0; i < ...; i++)",
+            "for (int $INDEX$ = 0; $INDEX$ < $LIMIT$; $INDEX$++) {\n\t$END$\n}",
+            Set.of(LiveTemplate.Context.STATEMENT), null, Map.of("INDEX", "i")),
+        new LiveTemplate("for", "for (var item : expr)", "for (var $ITEM$ : $EXPR$) {\n\t$END$\n}",
+            Set.of(LiveTemplate.Context.POSTFIX), "java.lang.Iterable", Map.of("ITEM", "item")));
 
     private JavaTemplateCompletion() {
     }
