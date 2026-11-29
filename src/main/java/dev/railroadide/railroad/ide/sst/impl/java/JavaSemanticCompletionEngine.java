@@ -26,6 +26,7 @@ import org.jetbrains.annotations.Nullable;
 
 import dev.railroadide.railroad.ide.sst.syntax.api.SyntaxToken;
 import java.util.*;
+import java.util.stream.Collectors;
 import java.lang.reflect.Modifier;
 
 /**
@@ -154,7 +155,8 @@ public final class JavaSemanticCompletionEngine {
         }
 
         List<CompletionItem> postfix = instanceReceiver
-            ? JavaTemplateCompletion.completePostfix(tree, access, receiver, visited, triggerAt)
+            ? JavaTemplateCompletion.completePostfix(tree, access, receiver, visited,
+                model.inferredType(receiver).map(JavaSemanticCompletionEngine::sourceForm).orElse(null), triggerAt)
             : List.of();
         if (itemsByKey.isEmpty() && postfix.isEmpty())
             return null;
@@ -163,6 +165,23 @@ public final class JavaSemanticCompletionEngine {
         items.sort(Comparator.comparing(CompletionItem::displayText, String.CASE_INSENSITIVE_ORDER));
         items.addAll(postfix);
         return new CompletionResult(triggerAt + 1, items);
+    }
+
+    private static String sourceForm(Type type) {
+        return switch (type) {
+            case JavaTypes.DeclaredType declared when !declared.typeArguments().isEmpty() ->
+                withoutJavaLang(declared.displayName()) + "<"
+                    + declared.typeArguments().stream().map(JavaSemanticCompletionEngine::sourceForm)
+                        .collect(Collectors.joining(", "))
+                    + ">";
+            case JavaTypes.ArrayType array -> sourceForm(array.componentType()) + "[]";
+            default -> withoutJavaLang(type.displayName());
+        };
+    }
+
+    private static String withoutJavaLang(String name) {
+        String simple = name.startsWith("java.lang.") ? name.substring("java.lang.".length()) : name;
+        return simple.indexOf('.') < 0 ? simple : name;
     }
 
     private static @Nullable CompletionResult completePrimitivePostfix(
@@ -177,7 +196,7 @@ public final class JavaSemanticCompletionEngine {
             return null;
 
         List<CompletionItem> postfix = JavaTemplateCompletion.completePostfix(tree, access, receiver,
-            Set.of(type.displayName()), dotOffset);
+            Set.of(type.displayName()), type.displayName(), dotOffset);
         return postfix.isEmpty() ? null : new CompletionResult(dotOffset + 1, postfix);
     }
 

@@ -16,6 +16,8 @@ import java.util.regex.Pattern;
  * The body refers to variables as {@code $NAME$}, where a name starts with a letter or underscore. Every variable
  * other than {@value #EXPRESSION_NAME} and {@value #END_NAME} is a tab stop: it is filled with its default value from
  * {@link #variables()}, or left empty, and the stops are visited with Tab in the order in which they first occur.
+ * Defaults are {@link TemplateExpression}s, such as {@code "i"} or {@code capitalize(className())}, computed with the
+ * functions available where the template is expanded; line breaks in a computed default are replaced with spaces.
  * Repeated occurrences of a variable are linked, so editing the first repeats the edit in the others. The caret
  * finally moves to {@value #END}, or after the body when there is no {@value #END}.
  * <p>
@@ -29,7 +31,8 @@ import java.util.regex.Pattern;
  * @param contexts positions at which the template is offered
  * @param receiverType qualified name of the type that a postfix receiver must have or extend, or the name of a
  *            primitive type that it must have, or {@code null} to accept any receiver
- * @param variables default values of tab stop variables, keyed by variable name
+ * @param variables {@link TemplateExpression}s computing the default values of tab stop variables, keyed by variable
+ *            name
  */
 public record LiveTemplate(
     String key,
@@ -97,11 +100,12 @@ public record LiveTemplate(
      * @param body text inserted in place of the key
      * @param contexts positions at which the template is offered
      * @param receiverType qualified name of the required postfix receiver type, or {@code null} for any receiver
-     * @param variables default values of tab stop variables, keyed by variable name
+     * @param variables expressions computing the default values of tab stop variables, keyed by variable name
      * @throws IllegalArgumentException if the key is blank or contains whitespace, no context is given, the body
      *             marks the caret more than once, a postfix template has no {@value #EXPRESSION}, a receiver type is
-     *             given without a postfix context, a default value belongs to a variable that the body does not use
-     *             as a tab stop or spans lines, or two occurrences of a variable cannot be told apart
+     *             given without a postfix context, a default belongs to a variable that the body does not use as a
+     *             tab stop, is not a valid expression or is a multi-line literal, or two occurrences of a variable
+     *             cannot be told apart
      */
     public LiveTemplate {
         if (key.isBlank() || key.codePoints().anyMatch(Character::isWhitespace))
@@ -130,14 +134,25 @@ public record LiveTemplate(
                 throw new IllegalArgumentException("Live template '" + key + "' has a default for '" + name
                     + "', which is not one of its tab stops");
 
-            if (variable.getValue().indexOf('\n') >= 0 || variable.getValue().indexOf('\r') >= 0)
+            String literal;
+            try {
+                literal = TemplateExpression.parse(variable.getValue()).evaluate(Map.of());
+            } catch (IllegalArgumentException exception) {
+                throw new IllegalArgumentException("Live template '" + key + "' has an invalid default for '" + name
+                    + "': " + exception.getMessage(), exception);
+            }
+
+            if (literal.indexOf('\n') >= 0 || literal.indexOf('\r') >= 0)
                 throw new IllegalArgumentException("Live template '" + key + "' has a multi-line default for '"
                     + name + "'");
         }
 
-        expand(body, variables, null, -1);
+        // Without functions every call is empty, which is the case most likely to leave occurrences indistinct.
+
+        Map<String, String> literals = evaluate(variables, Map.of());
+        expand(body, literals, null, -1);
         if (postfix) {
-            expand(body, variables, "expr", 0);
+            expand(body, literals, "expr", 0);
         }
     }
 
@@ -165,10 +180,11 @@ public record LiveTemplate(
     /**
      * Creates the suggestion expanding the key typed on its own.
      *
+     * @param functions functions available to the variables' default expressions, keyed by name
      * @return a template suggestion replacing the typed key
      */
-    public CompletionItem completion() {
-        return CompletionItem.template(key, description, expand(body, variables, null, -1));
+    public CompletionItem completion(Map<String, TemplateFunction> functions) {
+        return CompletionItem.template(key, description, expand(body, evaluate(variables, functions), null, -1));
     }
 
     /**
@@ -176,10 +192,26 @@ public record LiveTemplate(
      *
      * @param expression source text of the receiver expression
      * @param expressionStart offset in the requested document at which the receiver begins
+     * @param functions functions available to the variables' default expressions, keyed by name
      * @return a template suggestion replacing the receiver, the separator and the typed key
      */
-    public CompletionItem postfixCompletion(String expression, int expressionStart) {
-        return CompletionItem.template(key, description, expand(body, variables, expression, expressionStart));
+    public CompletionItem postfixCompletion(
+        String expression,
+        int expressionStart,
+        Map<String, TemplateFunction> functions
+    ) {
+        return CompletionItem.template(key, description,
+            expand(body, evaluate(variables, functions), expression, expressionStart));
+    }
+
+    private static Map<String, String> evaluate(
+        Map<String, String> variables,
+        Map<String, TemplateFunction> functions
+    ) {
+        Map<String, String> values = new LinkedHashMap<>();
+        variables.forEach((name, expression) -> values.put(name,
+            TemplateExpression.parse(expression).evaluate(functions).replaceAll("[\r\n]+", " ")));
+        return values;
     }
 
     private static List<String> variableNames(String body) {
@@ -194,7 +226,7 @@ public record LiveTemplate(
 
     private static CompletionItem.Template expand(
         String body,
-        Map<String, String> variables,
+        Map<String, String> defaults,
         @Nullable String expression,
         int replacementStart
     ) {
@@ -213,14 +245,14 @@ public record LiveTemplate(
                 text.append(expression);
             } else {
                 occurrences.computeIfAbsent(name, _ -> new ArrayList<>()).add(text.length());
-                text.append(variables.getOrDefault(name, ""));
+                text.append(defaults.getOrDefault(name, ""));
             }
         }
 
         text.append(body, literalStart, body.length());
         List<CompletionItem.TabStop> stops = occurrences.entrySet().stream()
             .map(entry -> new CompletionItem.TabStop(entry.getValue(),
-                variables.getOrDefault(entry.getKey(), "").length()))
+                defaults.getOrDefault(entry.getKey(), "").length()))
             .toList();
         return new CompletionItem.Template(text.toString(), endOffset >= 0 ? endOffset : text.length(), List.of(),
             replacementStart, stops);

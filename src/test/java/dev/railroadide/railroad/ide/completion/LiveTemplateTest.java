@@ -17,7 +17,7 @@ public class LiveTemplateTest {
     @Test
     public void typedKeyTurnsTheExpressionIntoAnEmptyTabStop() {
         var template = new LiveTemplate("sout", "print", "System.out.println($EXPR$);$END$", BOTH, null, Map.of());
-        CompletionItem.Template expansion = template.completion().template();
+        CompletionItem.Template expansion = template.completion(Map.of()).template();
 
         assertNotNull(expansion);
         assertEquals("System.out.println();", expansion.text());
@@ -31,7 +31,7 @@ public class LiveTemplateTest {
     public void postfixKeyInsertsTheReceiverAndPlacesTheCaretAtTheEnd() {
         var template = new LiveTemplate("nn", "not null", "if ($EXPR$ != null) {\n\t$END$\n}", POSTFIX, null,
             Map.of());
-        CompletionItem item = template.postfixCompletion("value", 12);
+        CompletionItem item = template.postfixCompletion("value", 12, Map.of());
 
         assertEquals(CompletionItem.Kind.TEMPLATE, item.kind());
         assertEquals("nn", item.insertText());
@@ -46,8 +46,8 @@ public class LiveTemplateTest {
     public void variablesBecomeLinkedTabStopsInFirstOccurrenceOrderWithTheirDefaults() {
         var template = new LiveTemplate("fori", "loop",
             "for (int $INDEX$ = 0; $INDEX$ < $LIMIT$; $INDEX$++) {\n\t$END$\n}", STATEMENT, null,
-            Map.of("INDEX", "i"));
-        CompletionItem.Template expansion = template.completion().template();
+            Map.of("INDEX", "\"i\""));
+        CompletionItem.Template expansion = template.completion(Map.of()).template();
 
         assertNotNull(expansion);
         String text = "for (int i = 0; i < ; i++) {\n\t\n}";
@@ -61,8 +61,8 @@ public class LiveTemplateTest {
     @Test
     public void postfixReceiverIsNotATabStopButOtherVariablesAre() {
         var template = new LiveTemplate("for", "for each", "for (var $ITEM$ : $EXPR$) {\n\t$END$\n}", POSTFIX,
-            "java.lang.Iterable", Map.of("ITEM", "item"));
-        CompletionItem.Template expansion = template.postfixCompletion("values", 3).template();
+            "java.lang.Iterable", Map.of("ITEM", "\"item\""));
+        CompletionItem.Template expansion = template.postfixCompletion("values", 3, Map.of()).template();
 
         assertNotNull(expansion);
         assertEquals("for (var item : values) {\n\t\n}", expansion.text());
@@ -74,8 +74,8 @@ public class LiveTemplateTest {
         var marked = new LiveTemplate("psvm", "main", "void main() {\n\t$END$\n}", STATEMENT, null, Map.of());
         var plain = new LiveTemplate("cost", "cost", "String cost = \"$5 or $$\";", STATEMENT, null, Map.of());
 
-        assertEquals("void main() {\n\t".length(), marked.completion().template().caretOffset());
-        CompletionItem.Template literal = plain.completion().template();
+        assertEquals("void main() {\n\t".length(), marked.completion(Map.of()).template().caretOffset());
+        CompletionItem.Template literal = plain.completion(Map.of()).template();
         assertEquals("String cost = \"$5 or $$\";", literal.text());
         assertEquals(literal.text().length(), literal.caretOffset());
         assertTrue(literal.stops().isEmpty());
@@ -100,7 +100,7 @@ public class LiveTemplateTest {
 
         assertTrue(not.acceptsReceiver(Set.of("boolean")));
         assertFalse(not.acceptsReceiver(Set.of("int")));
-        assertEquals("!flag", not.postfixCompletion("flag", 0).template().text());
+        assertEquals("!flag", not.postfixCompletion("flag", 0, Map.of()).template().text());
         assertThrows(IllegalArgumentException.class, () -> new LiveTemplate("not", "", "!x",
             Set.of(LiveTemplate.Context.POSTFIX_EXPRESSION), null, Map.of()));
         assertThrows(IllegalArgumentException.class, () -> new LiveTemplate("main", "", "x", Set.of(
@@ -125,11 +125,25 @@ public class LiveTemplateTest {
         assertInvalid("x", "$END$$END$", STATEMENT, null, none);
         assertInvalid("x", "x;", POSTFIX, null, none);
         assertInvalid("x", "x;", STATEMENT, "java.lang.Object", none);
-        assertInvalid("x", "$A$;", STATEMENT, null, Map.of("B", "b"));
-        assertInvalid("x", "$A$;", STATEMENT, null, Map.of("END", "b"));
-        assertInvalid("x", "$EXPR$;", POSTFIX, null, Map.of("EXPR", "b"));
-        assertInvalid("x", "$A$;", STATEMENT, null, Map.of("A", "a\nb"));
+        assertInvalid("x", "$A$;", STATEMENT, null, Map.of("B", "\"b\""));
+        assertInvalid("x", "$A$;", STATEMENT, null, Map.of("END", "\"b\""));
+        assertInvalid("x", "$EXPR$;", POSTFIX, null, Map.of("EXPR", "\"b\""));
+        assertInvalid("x", "$A$;", STATEMENT, null, Map.of("A", "\"a\nb\""));
         assertInvalid("x", "$A$$A$;", STATEMENT, null, none);
+        assertInvalid("x", "$A$$A$;", STATEMENT, null, Map.of("A", "className()"));
+        assertInvalid("x", "$A$;", STATEMENT, null, Map.of("A", "i"));
+        assertInvalid("x", "$A$;", STATEMENT, null, Map.of("A", "upper(\"a\""));
+    }
+
+    @Test
+    public void defaultsAreComputedWithTheFunctionsAvailableAtTheExpansion() {
+        var template = new LiveTemplate("get", "getter", "$TYPE$ get$NAME$()", STATEMENT, null,
+            Map.of("TYPE", "\"int\"", "NAME", "capitalize(fieldName())"));
+        Map<String, TemplateFunction> functions = Map.of("fieldName", _ -> "count",
+            "capitalize", arguments -> TemplateFunctions.capitalize(arguments.getFirst()));
+
+        assertEquals("int getCount()", template.completion(functions).template().text());
+        assertEquals("int get()", template.completion(Map.of()).template().text());
     }
 
     private static void assertInvalid(

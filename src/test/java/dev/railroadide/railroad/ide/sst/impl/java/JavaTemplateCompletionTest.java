@@ -5,6 +5,9 @@ import dev.railroadide.railroad.ide.completion.CompletionResult;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import dev.railroadide.railroad.ide.completion.TemplateFunction;
+import dev.railroadide.railroad.ide.sst.syntax.api.SyntaxNode;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -67,12 +70,58 @@ public class JavaTemplateCompletionTest {
     }
 
     @Test
-    public void varIntroducesALocalWithAnEditableName() {
-        CompletionItem var = template(complete("class Item { } class Example { void run(Item item) { item.| } }"),
-            "var");
+    public void varIntroducesALocalNamedAfterTheReceiver() {
+        CompletionItem var = template(complete("class Item { Item getNext() { return this; } } "
+            + "class Example { void run(Item item) { item.getNext().| } }"), "var");
         assertNotNull(var);
-        assertEquals("var value = item;", var.template().text());
-        assertEquals(List.of(new CompletionItem.TabStop(List.of(4), "value".length())), var.template().stops());
+        assertEquals("var next = item.getNext();", var.template().text());
+        assertEquals(List.of(new CompletionItem.TabStop(List.of(4), "next".length())), var.template().stops());
+
+        CompletionItem typed = template(complete("class Item { } class Example { void run() { new Item().| } }"),
+            "var");
+        assertNotNull(typed);
+        assertEquals("var item = new Item();", typed.template().text());
+    }
+
+    @Test
+    public void suggestsVariableNamesFromCallsTypesAndPrimitives() {
+        assertEquals("items", JavaTemplateCompletion.suggestVariableName("list.getItems()", "List<String>"));
+        assertEquals("empty", JavaTemplateCompletion.suggestVariableName("text.isEmpty()", "boolean"));
+        assertEquals("size", JavaTemplateCompletion.suggestVariableName("values.size( )", "int"));
+        assertEquals("stringBuilder", JavaTemplateCompletion.suggestVariableName("new StringBuilder()",
+            "java.lang.StringBuilder"));
+        assertEquals("map", JavaTemplateCompletion.suggestVariableName("source", "java.util.Map<String, Integer>"));
+        assertEquals("i", JavaTemplateCompletion.suggestVariableName("a + b", "int"));
+        assertEquals("value", JavaTemplateCompletion.suggestVariableName("thing", null));
+    }
+
+    @Test
+    public void findsTheElementTypeOfSingleArgumentIterables() {
+        assertEquals("String", JavaTemplateCompletion.iterableElementType("List<String>"));
+        assertEquals("Map<String, Integer>",
+            JavaTemplateCompletion.iterableElementType("Set<Map<String, Integer>>"));
+        assertEquals("Number", JavaTemplateCompletion.iterableElementType("Collection<? extends Number>"));
+        assertEquals("Object", JavaTemplateCompletion.iterableElementType("List<?>"));
+        assertEquals("var", JavaTemplateCompletion.iterableElementType("List<? super Integer>"));
+        assertEquals("var", JavaTemplateCompletion.iterableElementType("Bag"));
+        assertEquals("var", JavaTemplateCompletion.iterableElementType(null));
+    }
+
+    @Test
+    public void contextFunctionsDescribeTheEnclosingDeclarations() {
+        String source = "package demo.app; class Outer { class Inner { void run() { int value = 0; } } }";
+        var tree = JavaSyntaxParser.parse(source, () -> {
+        });
+
+        SyntaxNode position = new JavaTypeLookup(() -> {
+        }).findDeepestNodeContaining(tree.root(), source.indexOf("value"));
+        Map<String, TemplateFunction> functions = JavaTemplateCompletion.functions(tree, position, null, null);
+
+        assertEquals("Inner", functions.get("className").apply(List.of()));
+        assertEquals("run", functions.get("methodName").apply(List.of()));
+        assertEquals("demo.app", functions.get("packageName").apply(List.of()));
+        assertEquals("RUN", functions.get("upper").apply(List.of("run")));
+        assertFalse(functions.containsKey("suggestVariableName"));
     }
 
     @Test
@@ -85,7 +134,15 @@ public class JavaTemplateCompletionTest {
         assertNotNull(forEach);
         assertNotNull(forEach.template());
         assertEquals("for (var item : values) {\n\t\n}", forEach.template().text());
+        assertEquals(List.of(new CompletionItem.TabStop(List.of(5), 3), new CompletionItem.TabStop(List.of(9), 4)),
+            forEach.template().stops());
         assertNull(template(complete(item), "for"));
+
+        String generic = "class Box<T> implements Iterable<T> { } class Example { void run(Box<String> values) { "
+            + "values.| } }";
+        CompletionItem typed = template(complete(generic), "for");
+        assertNotNull(typed);
+        assertEquals("for (String item : values) {\n\t\n}", typed.template().text());
     }
 
     @Test
