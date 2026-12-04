@@ -1,6 +1,7 @@
 package dev.railroadide.railroad.ide.sst.impl.java;
 
 import dev.railroadide.railroad.ide.classparser.stub.ClassStub;
+import dev.railroadide.railroad.ide.classparser.stub.ConstructorStub;
 import dev.railroadide.railroad.ide.classparser.stub.MethodStub;
 import dev.railroadide.railroad.ide.completion.CompletionItem;
 import dev.railroadide.railroad.ide.completion.CompletionResult;
@@ -733,9 +734,36 @@ public final class JavaMethodOverrides {
                 Modifier.isAbstract(modifiers)));
         }
 
+        List<Method> constructors = new ArrayList<>();
+        for (ConstructorStub constructor : stub.constructors()) {
+            int modifiers = constructor.modifiers();
+            if ((modifiers & ACC_SYNTHETIC) != 0)
+                continue;
+
+            List<Parameter> parameters = new ArrayList<>();
+            for (int index = 0; index < constructor.parameters().size(); index++) {
+                dev.railroadide.railroad.ide.classparser.stub.Parameter parameter = constructor.parameters()
+                    .get(index);
+                boolean varargs = (modifiers & ACC_VARARGS) != 0 && index == constructor.parameters().size() - 1;
+                parameters.add(new Parameter(parameter.name(), fromBinary(parameter.type()), varargs));
+            }
+
+            constructors.add(new Method("<init>", binaryTypeParameters(constructor.typeParameters()),
+                new TypeExpr.Primitive("void"), List.copyOf(parameters),
+                constructor.thrownTypes().stream().map(JavaMethodOverrides::fromBinary).toList(),
+                Modifier.isPublic(modifiers)
+                    ? Access.PUBLIC
+                    : Modifier.isProtected(modifiers)
+                        ? Access.PROTECTED
+                        : Modifier.isPrivate(modifiers) ? Access.PRIVATE : Access.PACKAGE,
+                false, false, false));
+        }
+
+
+        boolean constructorsKnown = !isInterface
+            && (stub.enclosingClassName() == null || stub.enclosingClassName().isEmpty());
         return new TypeInfo(binaryTypeParameters(stub.typeParameters()), List.copyOf(superTypes),
-            List.copyOf(methods),
-            isInterface, stub.packageName());
+            List.copyOf(methods), List.copyOf(constructors), constructorsKnown, isInterface, stub.packageName());
     }
 
     private static List<TypeParameter> binaryTypeParameters(
@@ -795,13 +823,21 @@ public final class JavaMethodOverrides {
 
         boolean isInterface = kind == JavaSymbolKind.INTERFACE || kind == JavaSymbolKind.ANNOTATION;
         List<Method> methods = new ArrayList<>();
+        List<Method> constructors = new ArrayList<>();
         for (SyntaxNode child : node.children()) {
             if (isTypeBody(child)) {
                 methods.addAll(sourceMethods(child, variables, isInterface, declarationModel));
+                for (SyntaxNode member : declaredConstructors(child)) {
+                    Method constructor = sourceMethod(member, variables, false, declarationModel);
+                    if (constructor != null) {
+                        constructors.add(constructor);
+                    }
+                }
             }
         }
 
-        return new TypeInfo(typeParameters, List.copyOf(superTypes), List.copyOf(methods), isInterface,
+        return new TypeInfo(typeParameters, List.copyOf(superTypes), List.copyOf(methods),
+            List.copyOf(constructors), kind == JavaSymbolKind.CLASS, isInterface,
             lookup.currentPackageName(declarationModel.syntaxTree().root()));
     }
 
@@ -1149,10 +1185,19 @@ public final class JavaMethodOverrides {
     private record MethodTemplate(String text, int caretOffset, String parameterTypes) {
     }
 
+    /**
+     * Members of a type that override and constructor generation need.
+     *
+     * @param constructors declared constructors; empty for a source class with only the default constructor
+     * @param constructorsKnown whether {@code constructors} are all of the type's constructors and match the
+     *            parameters written in source
+     */
     private record TypeInfo(
         List<TypeParameter> typeParameters,
         List<TypeExpr> superTypes,
         List<Method> methods,
+        List<Method> constructors,
+        boolean constructorsKnown,
         boolean isInterface,
         String packageName
     ) {
@@ -1270,11 +1315,221 @@ public final class JavaMethodOverrides {
             }
         }
 
+        collectSuperConstructorDiagnostics(node, diagnostics);
+
         for (SyntaxNode child : node.children()) {
             if (!(child instanceof SyntaxToken)) {
                 collectDiagnostics(child, diagnostics);
             }
         }
+    }
+
+    private void collectSuperConstructorDiagnostics(SyntaxNode node, List<SemanticDiagnostic> diagnostics) {
+        SuperRequirement requirement = superRequirement(node);
+        if (requirement == null)
+            return;
+
+        var rule = JavaSemanticRules.NO_DEFAULT_SUPER_CONSTRUCTOR;
+        String message = rule.format(simpleName(requirement.superclass()).replace('$', '.'));
+        List<SyntaxNode> sites = new ArrayList<>();
+        SyntaxNode body = JavaSemanticAnalyzer.directChild(node, JavaSyntaxKinds.CLASS_BODY.id());
+        List<SyntaxNode> constructors = body == null ? List.of() : declaredConstructors(body);
+        if (constructors.isEmpty()) {
+            sites.add(firstIdentifier(node));
+        } else {
+            constructors.stream()
+                .filter(constructor -> !invokesAnotherConstructor(constructor))
+                .forEach(constructor -> sites.add(firstIdentifier(constructor)));
+        }
+
+        for (SyntaxNode site : sites) {
+            if (site != null) {
+                diagnostics.add(new SemanticDiagnostic(rule.defaultSeverity(), rule.id(), message, site.start(),
+                    site.end(), node));
+            }
+        }
+    }
+
+    /**
+     * Finds the superclass constructors a class must choose from because its superclass has no accessible
+     * constructor without parameters.
+     *
+     * @return the superclass and its accessible constructors, or null when an implicit {@code super()} call
+     *         resolves or the superclass's constructors are unknown
+     */
+    private @Nullable SuperRequirement superRequirement(SyntaxNode declaration) {
+        if (!JavaSyntaxKinds.CLASS_DECLARATION.id().equals(declaration.kind().id())
+            || JavaSemanticAnalyzer.directChild(declaration, JavaSyntaxKinds.EXTENDS_CLAUSE.id()) == null)
+            return null;
+
+        TypeInfo current = selectType(declaration);
+        if (current == null || current.superTypes().isEmpty()
+            || !(current.superTypes().getFirst() instanceof TypeExpr.Named superclass))
+            return null;
+
+        TypeInfo parent = typeInfo(superclass.name());
+        if (parent == null || parent.isInterface() || !parent.constructorsKnown() || parent.constructors().isEmpty())
+            return null;
+
+        boolean samePackage = Objects.equals(parent.packageName(), currentPackage);
+        boolean sameDocument = lookup.sourceTypeDeclarationInModel(superclass.name(), model) != null;
+        Map<String, TypeExpr> bindings = bind(parent.typeParameters(), superclass.arguments());
+        List<Candidate> accessible = parent.constructors().stream()
+            .filter(constructor -> switch (constructor.access()) {
+                case PUBLIC, PROTECTED -> true;
+                case PACKAGE -> samePackage;
+                case PRIVATE -> sameDocument;
+            })
+            .map(constructor -> new Candidate(constructor, bindings, superclass.name(), false, true))
+            .toList();
+        boolean implicitCallResolves = accessible.stream().map(candidate -> candidate.method().parameters())
+            .anyMatch(parameters -> parameters.isEmpty()
+                || parameters.size() == 1 && parameters.getFirst().varargs());
+        return implicitCallResolves ? null : new SuperRequirement(superclass.name(), accessible);
+    }
+
+    private record SuperRequirement(String superclass, List<Candidate> constructors) {
+    }
+
+    private static List<SyntaxNode> declaredConstructors(SyntaxNode body) {
+        return body.children().stream()
+            .filter(member -> JavaSyntaxKinds.CONSTRUCTOR_DECLARATION.id().equals(member.kind().id()))
+            .toList();
+    }
+
+    /**
+     * Tests whether a constructor body explicitly calls {@code this(...)} or {@code super(...)}.
+     */
+    private static boolean invokesAnotherConstructor(SyntaxNode constructor) {
+        SyntaxNode block = JavaSemanticAnalyzer.directChild(constructor, JavaSyntaxKinds.BLOCK.id());
+        if (block == null)
+            return true;
+
+        for (SyntaxNode statement : block.children()) {
+            if (!JavaSyntaxKinds.EXPRESSION_STATEMENT.id().equals(statement.kind().id()))
+                continue;
+
+            SyntaxNode invocation = JavaSemanticAnalyzer.directChild(statement,
+                JavaSyntaxKinds.METHOD_INVOCATION_EXPRESSION.id());
+            if (invocation != null && (JavaSemanticAnalyzer.directChild(invocation,
+                JavaSyntaxKinds.SUPER_EXPRESSION.id()) != null
+                || JavaSemanticAnalyzer.directChild(invocation, JavaSyntaxKinds.THIS_EXPRESSION.id()) != null))
+                return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Finds the superclass constructors a class without constructors could declare a matching constructor for.
+     *
+     * @param tree parsed Java source
+     * @param declaration class declaration in {@code tree}
+     * @param projectIndex visible project symbols
+     * @param activityCheck cooperative request activity check
+     * @return the constructors to choose from, or null when the class needs no constructor
+     */
+    public static @Nullable SuperConstructors missingSuperConstructor(
+        SyntaxTree tree,
+        SyntaxNode declaration,
+        JavaSymbolIndex projectIndex,
+        Runnable activityCheck
+    ) {
+        SyntaxNode body = JavaSemanticAnalyzer.directChild(declaration, JavaSyntaxKinds.CLASS_BODY.id());
+        SyntaxToken name = firstIdentifier(declaration);
+        if (body == null || name == null || !declaredConstructors(body).isEmpty())
+            return null;
+
+        var overrides = new JavaMethodOverrides(tree.documentSnapshot().text(), projectIndex, activityCheck);
+        overrides.model = JavaSemanticAnalyzer.analyzeDeclarationsFacts(tree, projectIndex, activityCheck);
+        SuperRequirement requirement = overrides.superRequirement(declaration);
+        return requirement == null || requirement.constructors().isEmpty()
+            ? null
+            : new SuperConstructors(overrides, requirement.constructors(), name.text());
+    }
+
+    /**
+     * Accessible superclass constructors from which a class can generate a matching constructor.
+     */
+    public static final class SuperConstructors {
+        private final JavaMethodOverrides overrides;
+        private final List<Candidate> constructors;
+        private final String className;
+
+        private SuperConstructors(JavaMethodOverrides overrides, List<Candidate> constructors, String className) {
+            this.overrides = overrides;
+            this.constructors = constructors;
+            this.className = className;
+        }
+
+        /**
+         * Describes each constructor as its simple class name and parameter types, such as {@code Block(Properties)}.
+         *
+         * @return descriptions in the order {@link #generate} accepts
+         */
+        public List<String> signatures() {
+            return constructors.stream().map(candidate -> {
+                overrides.itemImports.clear();
+                String parameters = overrides.constructorTemplate(candidate, className).parameterTypes();
+                return simpleName(candidate.ownerName()).replace('$', '.') + "(" + parameters + ")";
+            }).toList();
+        }
+
+        /**
+         * Declares a constructor with the parameters of a superclass constructor that passes them to it.
+         *
+         * @param index position in {@link #signatures()}
+         * @return the constructor declaration and the imports its parameter types need
+         */
+        public Stubs generate(int index) {
+            overrides.itemImports.clear();
+            String declaration = overrides.constructorTemplate(constructors.get(index), className).text();
+            return new Stubs(List.of(declaration),
+                overrides.importInsertions(List.copyOf(overrides.itemImports.values())));
+        }
+    }
+
+    private MethodTemplate constructorTemplate(Candidate candidate, String className) {
+        ActivityCheckpoint.poll(activityCheck);
+        Method constructor = candidate.method();
+        Map<String, TypeExpr> bindings = candidate.signatureBindings();
+        List<TypeExpr> types = constructor.parameters().stream()
+            .map(parameter -> substitute(parameter.type(), bindings))
+            .toList();
+        List<String> names = parameterNames(constructor.parameters(), types);
+        List<String> parameterTypes = new ArrayList<>();
+        List<String> declarations = new ArrayList<>();
+        for (int index = 0; index < constructor.parameters().size(); index++) {
+            TypeExpr type = types.get(index);
+            String rendered = constructor.parameters().get(index).varargs() && type instanceof TypeExpr.Array array
+                ? render(array.component()) + "..."
+                : render(type);
+            parameterTypes.add(rendered);
+            declarations.add(rendered + " " + names.get(index));
+        }
+
+        var header = new StringBuilder();
+        if (constructor.access() == Access.PUBLIC || constructor.access() == Access.PROTECTED) {
+            header.append(constructor.access().keyword()).append(' ');
+        }
+
+        if (!constructor.typeParameters().isEmpty()) {
+            header.append(constructor.typeParameters().stream()
+                .map(parameter -> renderTypeParameter(parameter, bindings))
+                .collect(Collectors.joining(", ", "<", "> ")));
+        }
+
+        header.append(className).append('(').append(String.join(", ", declarations)).append(')');
+        if (!constructor.thrownTypes().isEmpty()) {
+            header.append(constructor.thrownTypes().stream()
+                .map(thrown -> render(substitute(thrown, bindings)))
+                .collect(Collectors.joining(", ", " throws ", "")));
+        }
+
+        header.append(" {\n\t");
+        int caretOffset = header.length();
+        String text = header + "super(" + String.join(", ", names) + ");\n}";
+        return new MethodTemplate(text, caretOffset, String.join(", ", parameterTypes));
     }
 
     public static final class Implementation {
@@ -1383,8 +1638,8 @@ public final class JavaMethodOverrides {
         List<TypeExpr> ancestors = info.isInterface()
             ? List.of(new TypeExpr.Named(OBJECT, List.of()), named)
             : List.of(named);
-        return new TypeInfo(List.of(), ancestors, sourceMethods(body, variables.keySet(), false, model), false,
-            currentPackage);
+        return new TypeInfo(List.of(), ancestors, sourceMethods(body, variables.keySet(), false, model), List.of(),
+            false, false, currentPackage);
     }
 
     private static boolean anonymousDiamond(SyntaxNode declaration) {

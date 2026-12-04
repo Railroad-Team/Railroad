@@ -175,6 +175,122 @@ public class JavaCodeActionsTest {
     }
 
     @Test
+    public void reportsAMissingDefaultSuperConstructorAndCreatesAMatchingConstructor() {
+        source("p/Parent.java", """
+            package p;
+            public class Parent<T> {
+                protected Parent(T value, java.util.List<String> names) throws java.io.IOException {}
+            }
+            """);
+        String file = "p/Child.java";
+        source(file, """
+            package p;
+
+            class Child extends Parent<Integer> {
+            }
+            """);
+
+        TextEditorDiagnostic diagnostic = single(missingSuperConstructors(file));
+        assertEquals(DiagnosticSeverity.ERROR, diagnostic.kind());
+        assertEquals("Child", text(file).substring(diagnostic.location().range().start,
+            diagnostic.location().range().end));
+        assertEquals("There is no default constructor available in 'Parent'", diagnostic.message());
+        CodeAction action = single(actions(file, new CodeActionRequest(new TextRange(0, 0), List.of(diagnostic))));
+        assertEquals("Create constructor matching super", action.title());
+        assertTrue(action.preferred());
+        assertEquals(List.of(diagnostic), action.diagnostics());
+
+        String fixed = applied(file, resolve(file, action));
+        assertEquals("""
+            package p;
+
+            import java.io.IOException;
+            import java.util.List;
+
+            class Child extends Parent<Integer> {
+                protected Child(Integer value, List<String> names) throws IOException {
+                    super(value, names);
+                }
+            }
+            """, fixed);
+        overlay(file, fixed);
+        assertTrue(missingSuperConstructors(file).isEmpty());
+        assertTrue(actionsAt(file, "Child").isEmpty());
+        assertFalse(resolve(file, action).available());
+    }
+
+    @Test
+    public void reportsConstructorsWithoutAnExplicitCallOnlyWhenTheImplicitOneCannotResolve() {
+        String file = "p/Types.java";
+        source(file, """
+            package p;
+            class Base { Base(int x) {} }
+            class Calls extends Base { Calls() { super(1); } }
+            class Delegates extends Base { Delegates() { this(2); } Delegates(int y) { super(y); } }
+            class Forgets extends Base { Forgets(String s) { s.length(); } }
+            abstract class Abstract extends Base {}
+            class Plain extends Object {}
+            class Defaulted extends Implicit {}
+            class Implicit {}
+            class Spread extends Varargs {}
+            class Varargs { Varargs(String... names) {} }
+            class Nested extends Hidden {}
+            class Hidden { private Hidden() {} Hidden(int x) {} }
+            interface Shape {}
+            class Implementing implements Shape {}
+            """);
+
+        List<String> sites = missingSuperConstructors(file).stream()
+            .map(diagnostic -> text(file).substring(diagnostic.location().range().start,
+                diagnostic.location().range().end) + "@" + diagnostic.location().range().start)
+            .toList();
+        assertEquals(List.of("Forgets@" + text(file).indexOf("Forgets(String"),
+            "Abstract@" + text(file).indexOf("Abstract extends")), sites);
+        assertTrue(actionsAt(file, "Forgets(String").isEmpty(), "A class with constructors gets no new one");
+        assertEquals("Create constructor matching super", single(actionsAt(file, "Abstract extends")).title());
+    }
+
+    @Test
+    public void offersEveryAccessibleConstructorOfALibrarySuperclass() {
+        String file = "p/Stream.java";
+        source(file, """
+            package p;
+
+            class Stream extends java.io.FileInputStream {
+            }
+            """);
+
+        TextEditorDiagnostic diagnostic = single(missingSuperConstructors(file));
+        assertEquals("There is no default constructor available in 'FileInputStream'", diagnostic.message());
+        List<CodeAction> actions = actionsAt(file, "Stream extends");
+        assertEquals(List.of("Create constructor matching super 'FileInputStream(File)'",
+            "Create constructor matching super 'FileInputStream(FileDescriptor)'",
+            "Create constructor matching super 'FileInputStream(String)'"),
+            actions.stream().map(CodeAction::title).sorted().toList());
+        assertEquals(1, actions.stream().filter(CodeAction::preferred).count());
+
+        CodeAction byName = actions.stream().filter(action -> action.title().endsWith("(String)'")).findFirst()
+            .orElseThrow();
+        String fixed = applied(file, resolve(file, byName));
+        assertTrue(fixed.contains("import java.io.FileNotFoundException;"), fixed);
+        assertTrue(fixed.matches("(?s).*public Stream\\(String \\w+\\) throws FileNotFoundException \\{\\n"
+            + "        super\\(\\w+\\);\\n    }.*"), fixed);
+        overlay(file, fixed);
+        assertTrue(missingSuperConstructors(file).isEmpty());
+    }
+
+    private List<TextEditorDiagnostic> missingSuperConstructors(String file) {
+        return new JavaDiagnosticsProvider(null, null, services::capture).compute(context(file)).value().stream()
+            .filter(diagnostic -> JavaSemanticRules.NO_DEFAULT_SUPER_CONSTRUCTOR.id().equals(diagnostic.code()))
+            .toList();
+    }
+
+    private static <T> T single(List<T> values) {
+        assertEquals(1, values.size(), values::toString);
+        return values.getFirst();
+    }
+
+    @Test
     public void combinesCovariantMethodsAndKeepsCollidingTypeNamesUsable() {
         String file = "p/Child.java";
         source(file, """
@@ -891,11 +1007,6 @@ public class JavaCodeActionsTest {
 
         int offset = text("p/A.java").indexOf("ArrayList") + 1;
         assertThrows(CancellationException.class, () -> actions.discover(CodeActionRequest.at(offset)));
-    }
-
-    private static CodeAction single(List<CodeAction> actions) {
-        assertEquals(1, actions.size(), actions::toString);
-        return actions.getFirst();
     }
 
     private List<CodeAction> actionsAt(String file, String marker) {

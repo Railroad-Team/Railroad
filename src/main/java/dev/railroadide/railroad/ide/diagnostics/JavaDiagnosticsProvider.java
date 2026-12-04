@@ -91,7 +91,7 @@ public final class JavaDiagnosticsProvider implements DiagnosticsProvider<TextEd
     private static final Set<String> RESOLUTION_CODES = Set.of("SEM_AMBIGUOUS_CALL", "SEM_UNRESOLVED_CALL",
         "SEM_UNRESOLVED_IMPORT",
         "SEM_UNRESOLVED_MEMBER", "SEM_UNRESOLVED_NAME", "SEM_UNRESOLVED_TYPE",
-        JavaSemanticRules.MISSING_METHOD_IMPLEMENTATIONS.id());
+        JavaSemanticRules.MISSING_METHOD_IMPLEMENTATIONS.id(), JavaSemanticRules.NO_DEFAULT_SUPER_CONSTRUCTOR.id());
 
     @Override
     public @NotNull FeatureResult<List<TextEditorDiagnostic>> compute(FeatureRequestContext context) {

@@ -70,6 +70,14 @@ public final class JavaSemanticRules {
         SemanticDiagnostic.Severity.ERROR,
         "'%s' must implement the inherited methods %s");
     /**
+     * Diagnostic rule for a class, or one of its constructors, that implicitly calls a superclass constructor
+     * without parameters when the superclass has no accessible one.
+     */
+    public static final JavaSemanticRule NO_DEFAULT_SUPER_CONSTRUCTOR = new JavaSemanticRule(
+        "SEM_NO_DEFAULT_SUPER_CONSTRUCTOR",
+        SemanticDiagnostic.Severity.ERROR,
+        "There is no default constructor available in '%s'");
+    /**
      * Diagnostic rule for a {@code var} initializer referring to its own variable.
      */
     public static final JavaSemanticRule SELF_REFERENCING_VAR = new JavaSemanticRule(

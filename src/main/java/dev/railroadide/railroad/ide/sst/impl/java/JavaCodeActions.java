@@ -50,6 +50,7 @@ public final class JavaCodeActions {
     private static final String REMOVE_DUPLICATE = "java:remove-duplicate-import:";
     private static final String IMPLEMENT_METHODS = "java:implement-methods:";
     private static final String ADD_CAST = "java:add-cast:";
+    private static final String CREATE_CONSTRUCTOR = "java:create-constructor:";
     private static final Set<String> NUMERIC_PRIMITIVES = Set.of("byte", "short", "char", "int", "long", "float",
         "double");
     private static final String IDENTIFIER = "JAVA_TOKEN_IDENTIFIER";
@@ -118,6 +119,9 @@ public final class JavaCodeActions {
         discoverImplementations(root(), request, diagnostics.stream()
             .filter(diagnostic -> JavaSemanticRules.MISSING_METHOD_IMPLEMENTATIONS.id().equals(diagnostic.code()))
             .toList(), actions);
+        discoverSuperConstructors(root(), request, diagnostics.stream()
+            .filter(diagnostic -> JavaSemanticRules.NO_DEFAULT_SUPER_CONSTRUCTOR.id().equals(diagnostic.code()))
+            .toList(), actions);
         context.checkActive();
         return actions.stream().sorted(Comparator.comparing(action -> !action.preferred())).toList();
     }
@@ -150,6 +154,9 @@ public final class JavaCodeActions {
 
         if (data.startsWith(IMPLEMENT_METHODS))
             return resolveImplementation(action, data.substring(IMPLEMENT_METHODS.length()));
+
+        if (data.startsWith(CREATE_CONSTRUCTOR))
+            return resolveSuperConstructor(action, data.substring(CREATE_CONSTRUCTOR.length()));
 
         if (data.startsWith(ADD_CAST)) {
             for (TextEditorDiagnostic diagnostic : currentDiagnostics(action.diagnostics())) {
@@ -302,6 +309,103 @@ public final class JavaCodeActions {
                 discoverImplementations(child, request, diagnostics, actions);
             }
         }
+    }
+
+    private void discoverSuperConstructors(
+        SyntaxNode node,
+        CodeActionRequest request,
+        List<TextEditorDiagnostic> diagnostics,
+        List<CodeAction> actions
+    ) {
+        context.checkActive();
+        if (!request.touches(node.start(), node.end()) && diagnostics.stream()
+            .noneMatch(diagnostic -> within(diagnostic, node.start(), node.end())))
+            return;
+
+        SyntaxNode body = JavaSyntaxKinds.CLASS_DECLARATION.equals(node.kind())
+            ? JavaSemanticAnalyzer.directChild(node, JavaSyntaxKinds.CLASS_BODY.id())
+            : null;
+        if (body != null) {
+            List<TextEditorDiagnostic> fixed = diagnostics.stream()
+                .filter(diagnostic -> within(diagnostic, node.start(), body.start()))
+                .toList();
+            JavaMethodOverrides.SuperConstructors constructors = request.touches(node.start(), body.start())
+                || !fixed.isEmpty()
+                    ? JavaMethodOverrides.missingSuperConstructor(tree(), node, symbols(), context::checkActive)
+                    : null;
+            if (constructors != null) {
+                List<String> signatures = constructors.signatures();
+                for (int index = 0; index < signatures.size(); index++) {
+                    String title = signatures.size() == 1
+                        ? "Create constructor matching super"
+                        : "Create constructor matching super '" + signatures.get(index) + "'";
+                    CodeAction action = CodeAction.deferred(title, CREATE_CONSTRUCTOR + body.start() + ":" + index)
+                        .withDiagnostics(fixed);
+                    actions.add(index == 0 ? action.asPreferred() : action);
+                }
+            }
+        }
+
+        for (SyntaxNode child : node.children()) {
+            if (!(child instanceof SyntaxToken)) {
+                discoverSuperConstructors(child, request, diagnostics, actions);
+            }
+        }
+    }
+
+    private CodeAction resolveSuperConstructor(CodeAction action, String data) {
+        int separator = data.indexOf(':');
+        int start;
+        int index;
+        try {
+            start = Integer.parseInt(data.substring(0, Math.max(0, separator)));
+            index = Integer.parseInt(data.substring(separator + 1));
+        } catch (NumberFormatException exception) {
+            return action.asUnavailable("Unsupported action");
+        }
+
+        SyntaxNode target = classWithBodyAt(root(), start);
+        if (target == null)
+            return action.asUnavailable("The class declaration is no longer available");
+
+        var constructors = JavaMethodOverrides.missingSuperConstructor(tree(), target, symbols(),
+            context::checkActive);
+        if (constructors == null || index < 0 || index >= constructors.signatures().size())
+            return action.asUnavailable("The class no longer needs this constructor");
+
+        SyntaxNode body = Objects.requireNonNull(JavaSemanticAnalyzer.directChild(target,
+            JavaSyntaxKinds.CLASS_BODY.id()));
+        JavaMethodOverrides.Stubs stubs = constructors.generate(index);
+        String newline = snapshot.text().contains("\r\n") ? "\r\n" : "\n";
+        List<TextReplacement> replacements = new ArrayList<>();
+        stubs.imports().forEach(insertion -> replacements.add(insertAt(insertion.offset(),
+            insertion.text().replace("\n", newline))));
+        insertMethods(target, body, stubs.declarations(), newline, replacements);
+        return action.withEdit(WorkspaceEdit.builder(action.title())
+            .replace(snapshot, replacements.toArray(TextReplacement[]::new))
+            .build());
+    }
+
+    private @Nullable SyntaxNode classWithBodyAt(SyntaxNode node, int start) {
+        context.checkActive();
+        if (start < node.start() || start >= node.end())
+            return null;
+
+        if (JavaSyntaxKinds.CLASS_DECLARATION.equals(node.kind())) {
+            SyntaxNode body = JavaSemanticAnalyzer.directChild(node, JavaSyntaxKinds.CLASS_BODY.id());
+            if (body != null && body.start() == start)
+                return node;
+        }
+
+        for (SyntaxNode child : node.children()) {
+            if (!(child instanceof SyntaxToken)) {
+                SyntaxNode target = classWithBodyAt(child, start);
+                if (target != null)
+                    return target;
+            }
+        }
+
+        return null;
     }
 
     private CodeAction resolveImplementation(CodeAction action, String offset) {
