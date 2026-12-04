@@ -17,6 +17,8 @@ import javafx.beans.property.ReadOnlyBooleanProperty;
 import javafx.beans.property.ReadOnlyBooleanWrapper;
 import javafx.beans.property.ReadOnlyObjectProperty;
 import javafx.beans.property.ReadOnlyObjectWrapper;
+import javafx.event.EventHandler;
+import javafx.event.EventType;
 import javafx.scene.control.IndexRange;
 import javafx.scene.Node;
 import javafx.scene.input.KeyCode;
@@ -28,6 +30,7 @@ import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.fxmisc.richtext.CodeArea;
 import org.fxmisc.richtext.model.PlainTextChange;
+import org.jspecify.annotations.Nullable;
 import org.reactfx.Subscription;
 
 import java.io.IOException;
@@ -106,6 +109,8 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
     private final ReadOnlyBooleanWrapper saved = new ReadOnlyBooleanWrapper(this, "saved");
     private final ReadOnlyBooleanWrapper saveFailed = new ReadOnlyBooleanWrapper(this, "saveFailed");
     private final AtomicLong editVersion = new AtomicLong();
+    private final EventHandler<MouseEvent> detachedPressForwarder = this::forwardFromDetachedPressTarget;
+    private @Nullable Node pressTarget;
     protected final DocumentId documentId;
     private final boolean initialContentLoaded;
     private volatile boolean backingReadFailed;
@@ -225,6 +230,7 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
         gutter = new EditorGutter(this);
         setMouseOverTextDelay(Duration.ofMillis(500));
         setOnSelectionDropped(this::finishSelectionDrag);
+        addEventFilter(MouseEvent.MOUSE_PRESSED, this::trackPressTarget);
 
         initialContentLoaded = loadInitialContent();
         // Loading is not an edit; undoing it would empty the editor and, once saved, the file.
@@ -252,6 +258,37 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
         });
 
         shutdownRegistration = ShutdownHooks.registerHook(this::close);
+    }
+
+    /**
+     * JavaFX sends the rest of a press gesture to the node that was pressed. Restyling a paragraph, for example
+     * moving the bracket highlight as the press moves the caret, replaces that paragraph's nodes, so the editor
+     * would never see the drag, release or click. Those events are forwarded to the editor instead.
+     */
+    private void trackPressTarget(MouseEvent event) {
+        if (pressTarget != null) {
+            pressTarget.removeEventHandler(MouseEvent.ANY, detachedPressForwarder);
+        }
+
+        pressTarget = event.getTarget() instanceof Node node && node != this ? node : null;
+        if (pressTarget != null) {
+            pressTarget.addEventHandler(MouseEvent.ANY, detachedPressForwarder);
+        }
+    }
+
+    private void forwardFromDetachedPressTarget(MouseEvent event) {
+        EventType<? extends MouseEvent> type = event.getEventType();
+        if (type != MouseEvent.MOUSE_DRAGGED && type != MouseEvent.MOUSE_RELEASED
+            && type != MouseEvent.MOUSE_CLICKED && type != MouseEvent.DRAG_DETECTED)
+            return;
+
+        for (Node node = (Node) event.getSource(); node != null; node = node.getParent()) {
+            if (node == this)
+                return;
+        }
+
+        event.consume();
+        fireEvent(event.copyFor(this, this));
     }
 
     private void finishSelectionDrag(MouseEvent event) {

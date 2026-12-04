@@ -36,6 +36,7 @@ import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import javafx.stage.Stage;
 import javafx.stage.Window;
+import org.fxmisc.richtext.CodeArea;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -221,6 +222,67 @@ public class InlineRenameEditorTest {
                 return null;
             });
         }
+    }
+
+    @Test
+    public void keepsTheViewportWhileRenamingALocalInAScrolledMethod() throws Exception {
+        var source = new StringBuilder("class A {\n    int read(int amount) {\n        int total = amount;\n");
+        for (int line = 0; line < 200; line++) {
+            source.append(line % 3 == 0 ? "\n" : "        total += amount * " + line + ";\n");
+        }
+
+        source.append("        return total;\n    }\n}\n");
+        String text = source.toString();
+        int usage = text.indexOf("total += amount * 100;");
+        onFx(() -> {
+            editor.replaceText(text);
+            editor.moveTo(usage + 1);
+            return null;
+        });
+
+        awaitFx(() -> editor.getVisibleParagraphs().size() > 1);
+        int line = onFx(editor::getCurrentParagraph);
+        onFx(() -> {
+            editor.showParagraphAtTop(line - 10);
+            return null;
+        });
+
+        awaitFx(() -> editor.firstVisibleParToAllParIndex() == line - 10);
+        onFx(() -> {
+            editor.scrollYBy(7);
+            return null;
+        });
+
+        Thread.sleep(1000);
+        assertEquals(line - 10, (int) onFx(editor::firstVisibleParToAllParIndex), "Highlighting moved the editor");
+        double top = onFx(() -> lineTop(editor, line));
+        onFx(() -> {
+            CommandMenuItems.create(Commands.RENAME, () -> CommandContext.withArgument(project, editor, editor))
+                .fire();
+            return null;
+        });
+
+        awaitFx(() -> visibleNode(".inline-rename-editor") != null);
+        InlineRenameEditor draft = (InlineRenameEditor) onFx(() -> visibleNode(".inline-rename-editor"));
+        Thread.sleep(300);
+        onFx(() -> {
+            assertEquals(top, lineTop(draft, line), 0.5, "Opening the rename editor moved the line");
+            type(draft, "sum");
+            return null;
+        });
+
+        Thread.sleep(300);
+        onFx(() -> {
+            assertEquals(text.replace("total", "sum"), draft.getText());
+            assertEquals(top, lineTop(draft, line), 0.5, "Typing in the rename editor moved the line");
+            press(draft, KeyCode.ESCAPE, false);
+            return null;
+        });
+    }
+
+    private static double lineTop(CodeArea area, int paragraph) {
+        int start = area.getAbsolutePosition(paragraph, 0);
+        return area.screenToLocal(area.getCharacterBoundsOnScreen(start, start + 1).orElseThrow()).getMinY();
     }
 
     @Test

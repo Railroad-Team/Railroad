@@ -53,7 +53,9 @@ import javafx.scene.text.TextFlow;
 import javafx.stage.Popup;
 import javafx.stage.PopupWindow;
 import javafx.stage.Screen;
+import org.fxmisc.flowless.VirtualFlow;
 import org.fxmisc.richtext.CharacterHit;
+import org.fxmisc.richtext.CodeArea;
 import org.fxmisc.richtext.event.MouseOverTextEvent;
 import org.fxmisc.richtext.model.PlainTextChange;
 import org.fxmisc.richtext.model.StyleSpan;
@@ -1118,12 +1120,55 @@ public class CodeEditorPane extends TextEditorPane {
             this::discardInlineRename);
         renameHost = host;
         inlineRename = draft;
+        ViewportAnchor viewport = ViewportAnchor.capture(this);
         host.setRenamePreview(draft);
         host.layout();
-        draft.scrollYToPixel(estimatedScrollYProperty().getValue());
+        if (viewport != null) {
+            viewport.restore(draft);
+        }
+
         draft.scrollXToPixel(estimatedScrollXProperty().getValue());
         draft.requestFocus();
         draft.requestFollowCaret();
+    }
+
+    /**
+     * The first visible paragraph of an editor and where its top lies in the viewport. Unlike an estimated pixel
+     * offset, which each area derives from its own guesses at paragraph heights, this stays exact when heights are
+     * re-estimated and places another area showing the same text exactly where this one is.
+     *
+     * @param paragraph first visible paragraph
+     * @param offset its top edge in the viewport, zero or negative when partly scrolled out
+     */
+    private record ViewportAnchor(int paragraph, double offset) {
+        private static @Nullable ViewportAnchor capture(CodeArea area) {
+            VirtualFlow<?, ?> flow = flow(area);
+            if (flow == null || flow.visibleCells().isEmpty())
+                return null;
+
+            int first = flow.getFirstVisibleIndex();
+            return flow.getCellIfVisible(first)
+                .map(cell -> new ViewportAnchor(first, cell.getNode().getLayoutY()))
+                .orElse(null);
+        }
+
+        private void restore(CodeArea area) {
+            VirtualFlow<?, ?> flow = flow(area);
+            if (flow == null || area.getParagraphs().isEmpty())
+                return;
+
+            flow.showAtOffset(Math.min(paragraph, area.getParagraphs().size() - 1), offset);
+            area.layout();
+        }
+
+        private static @Nullable VirtualFlow<?, ?> flow(CodeArea area) {
+            for (Node child : area.getChildrenUnmodifiable()) {
+                if (child instanceof VirtualFlow<?, ?> flow)
+                    return flow;
+            }
+
+            return null;
+        }
     }
 
     private void reviewRename(RenameDialog.Request request, String name) {
@@ -2756,15 +2801,16 @@ public class CodeEditorPane extends TextEditorPane {
         if (styleSpansEqual(lastAppliedStyles, styledSpans))
             return;
 
-        boolean hasViewport = getScene() != null && getWidth() > 0 && getHeight() > 0;
-        if (hasViewport) {
+        ViewportAnchor viewport = null;
+        if (getScene() != null && getWidth() > 0 && getHeight() > 0) {
             layout();
+            viewport = ViewportAnchor.capture(this);
         }
 
         setStyleSpans(0, styledSpans);
         lastAppliedStyles = styledSpans;
-        if (hasViewport) {
-            layout();
+        if (viewport != null) {
+            viewport.restore(this);
         }
 
         onEditorStylesApplied();
