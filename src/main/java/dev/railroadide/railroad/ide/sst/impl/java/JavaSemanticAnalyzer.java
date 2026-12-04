@@ -531,7 +531,8 @@ public final class JavaSemanticAnalyzer {
 
                         SyntaxNode declaration = symbol.declaration().orElse(null);
                         if (declaration == null || declaration.end() > usage.start()
-                            || declaration.kind().equals(JavaSyntaxKinds.RECORD_COMPONENT))
+                            || declaration.kind().equals(JavaSyntaxKinds.RECORD_COMPONENT)
+                                && !inCompactConstructorOf(usage, declaration))
                             continue;
 
                         Type type = resolver.typeOfResolvedSymbol(symbol);
@@ -543,6 +544,20 @@ public final class JavaSemanticAnalyzer {
         });
 
         return new ValueCompletionAnalysis(model, Collections.unmodifiableMap(variables));
+    }
+
+    /**
+     * Returns whether a usage is inside the compact constructor of the record declaring a component, where the
+     * component is an implicit parameter.
+     */
+    private static boolean inCompactConstructorOf(SyntaxNode usage, SyntaxNode component) {
+        SyntaxNode record = component.parent().flatMap(SyntaxNode::parent).orElse(null);
+        for (SyntaxNode node = usage.parent().orElse(null); node != null; node = node.parent().orElse(null)) {
+            if (node.kind().equals(JavaSyntaxKinds.RECORD_COMPACT_CONSTRUCTOR))
+                return node.parent().flatMap(SyntaxNode::parent).orElse(null) == record;
+        }
+
+        return false;
     }
 
     /**

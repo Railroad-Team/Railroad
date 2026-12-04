@@ -144,6 +144,7 @@ public class CodeEditorPane extends TextEditorPane {
     private boolean mirroringTemplateStop;
     protected final AtomicInteger completionGeneration = new AtomicInteger();
     protected final AtomicReference<Popup> activeCompletionPopup = new AtomicReference<>(null);
+    private boolean completionPending;
     protected final AtomicReference<RRListView<CompletionItem>> activeCompletionList = new AtomicReference<>(null);
     private int completionTriggerOffset = -1;
     private int completionPrefixEnd = -1;
@@ -164,6 +165,7 @@ public class CodeEditorPane extends TextEditorPane {
     private @Nullable FeatureRequestContext activeSignatureContext;
     private boolean manualSignatureHelp;
     private boolean signatureEditPending;
+    private boolean signatureCallOpened;
     // endregion
 
     /**
@@ -242,7 +244,7 @@ public class CodeEditorPane extends TextEditorPane {
 
         signaturePopup.setAutoHide(false);
         signaturePopup.setAutoFix(true);
-        signaturePopup.setHideOnEscape(true);
+        signaturePopup.setHideOnEscape(false);
         signaturePopup.setOnHidden(_ -> resetSignatureHelp());
         signaturePopupContainer.getStyleClass().add("signature-help-container");
         signatureScroll.getStyleClass().add("signature-help-scroll");
@@ -1815,6 +1817,48 @@ public class CodeEditorPane extends TextEditorPane {
         }
 
         activeCompletionContext = null;
+        completionPending = false;
+    }
+
+    /**
+     * Returns whether completion computed for a workspace still applies. Identifier characters typed at the end of the
+     * requested prefix since then are allowed, because the popup filters the result by the whole typed prefix; any
+     * other edit, or a change to another document or the configuration, makes the result stale.
+     *
+     * @param workspace workspace the request was computed for
+     * @param requestPrefixEnd end of the typed prefix when the request was made
+     * @return whether the result can be shown for the current text
+     */
+    private boolean isCurrentAfterTypedPrefix(WorkspaceSnapshot workspace, int requestPrefixEnd) {
+        if (isCurrent(workspace))
+            return true;
+
+        DocumentStore store = getDocumentStore();
+        if (codeEditorClosed || store == null
+            || !(workspace.document(documentId).orElse(null) instanceof TextDocumentSnapshot requested))
+            return false;
+
+        String before = requested.text();
+        String now = getText();
+        int typed = now.length() - before.length();
+        if (typed <= 0 || requestPrefixEnd < 0 || requestPrefixEnd > before.length()
+            || requestPrefixEnd + typed != completionPrefixEnd
+            || !now.regionMatches(0, before, 0, requestPrefixEnd)
+            || !now.regionMatches(completionPrefixEnd, before, requestPrefixEnd, before.length() - requestPrefixEnd)
+            || !now.substring(requestPrefixEnd, completionPrefixEnd).codePoints()
+                .allMatch(editorFeatures()::isIdentifierPart))
+            return false;
+
+        WorkspaceSnapshot latest = store.capture();
+        if (!(latest.document(documentId).orElse(null) instanceof TextDocumentSnapshot current)
+            || !current.text().equals(now) || !latest.configuration().equals(workspace.configuration()))
+            return false;
+
+        Map<DocumentId, DocumentSnapshot> others = new HashMap<>(latest.documents());
+        Map<DocumentId, DocumentSnapshot> requestedOthers = new HashMap<>(workspace.documents());
+        others.remove(documentId);
+        requestedOthers.remove(documentId);
+        return others.equals(requestedOthers);
     }
 
     private void installCompletion() {
@@ -1846,10 +1890,13 @@ public class CodeEditorPane extends TextEditorPane {
 
     private void handleCompletionKey(KeyEvent event) {
         if (event.getCode() == KeyCode.ESCAPE) {
-            if (activeCompletionPopup.get() == null) {
-                templateSession = null;
+            if (activeCompletionPopup.get() != null) {
+                hideAutoComplete();
+                event.consume();
+                return;
             }
 
+            templateSession = null;
             hideAutoComplete();
             return;
         }
@@ -2051,6 +2098,7 @@ public class CodeEditorPane extends TextEditorPane {
         activeCompletionContext = context;
         completionTriggerOffset = triggerAt;
         completionPrefixEnd = prefixEnd;
+        completionPending = true;
 
         int generation = completionGeneration.incrementAndGet();
         featureRequests.submit("completion", RequestPriority.COMPLETION, context,
@@ -2062,8 +2110,11 @@ public class CodeEditorPane extends TextEditorPane {
                     || activeCompletionContext != context
                     || !result.belongsTo(context)
                     || context.cancellationToken().isCancellationRequested()
-                    || context.deadline().isExpired() || getCaretPosition() != completionPrefixEnd
-                    || !isCurrent(context.workspaceSnapshot()))
+                    || context.deadline().isExpired() || getCaretPosition() != completionPrefixEnd)
+                    return;
+
+                completionPending = false;
+                if (!isCurrentAfterTypedPrefix(context.workspaceSnapshot(), prefixEnd))
                     return;
 
                 CompletionResult value = result.value();
@@ -2110,6 +2161,7 @@ public class CodeEditorPane extends TextEditorPane {
 
         var popup = new Popup();
         popup.setAutoHide(true);
+        popup.setHideOnEscape(false);
         popup.addEventFilter(KeyEvent.KEY_PRESSED, this::handleCompletionPopupKey);
         popup.setOnHidden(_ -> {
             if (activeCompletionPopup.get() == popup) {
@@ -2138,6 +2190,10 @@ public class CodeEditorPane extends TextEditorPane {
         } else {
             Point2D screen = localToScreen(0, 0);
             popup.show(this, screen.getX(), screen.getY());
+        }
+
+        if (signaturePopup.isShowing()) {
+            positionSignaturePopup();
         }
     }
 
@@ -2306,16 +2362,28 @@ public class CodeEditorPane extends TextEditorPane {
             NameMatcher.Match match = NameMatcher.match(pattern, name, caseSensitive);
             if (match != null) {
                 boolean prefix = name.regionMatches(!caseSensitive, 0, pattern, 0, pattern.length());
-                matches.add(new RankedCompletion(item, prefix, match.score()));
+                boolean exact = prefix && name.length() == pattern.length();
+                boolean keyword = prefix && item.kind() == CompletionItem.Kind.KEYWORD;
+                matches.add(new RankedCompletion(item, prefix, exact, keyword, match.score()));
             }
         }
 
+        // Keywords are only offered where the grammar allows them, so they outrank other names that start alike.
+
         matches.sort(Comparator.comparing(RankedCompletion::prefix)
+            .thenComparing(RankedCompletion::exact)
+            .thenComparing(RankedCompletion::keyword)
             .thenComparingInt(RankedCompletion::score).reversed());
         return matches.stream().map(RankedCompletion::item).toList();
     }
 
-    private record RankedCompletion(CompletionItem item, boolean prefix, int score) {
+    private record RankedCompletion(
+        CompletionItem item,
+        boolean prefix,
+        boolean exact,
+        boolean keyword,
+        int score
+    ) {
     }
 
     private void hideAutoComplete() {
@@ -2332,6 +2400,9 @@ public class CodeEditorPane extends TextEditorPane {
         Popup popup = activeCompletionPopup.getAndSet(null);
         if (popup != null) {
             popup.hide();
+            if (signaturePopup.isShowing()) {
+                positionSignaturePopup();
+            }
         }
 
         activeCompletionList.set(null);
@@ -2357,22 +2428,30 @@ public class CodeEditorPane extends TextEditorPane {
         String inserted = change.getInserted();
         try {
             int end = change.getPosition() + inserted.length();
+            boolean extendsPrefix = completionTriggerOffset >= 0 && change.getPosition() > completionTriggerOffset
+                && change.getPosition() >= completionReplacementStart
+                && change.getRemovalEnd() == completionPrefixEnd
+                && inserted.codePoints().allMatch(editorFeatures()::isIdentifierPart);
             if ("()".equals(inserted) && completionProvider.shouldTrigger(linePrefix(change.getPosition()), "(")) {
                 hideAutoComplete();
                 triggerCompletion(change.getPosition());
             } else if (!inserted.isEmpty()
                 && completionProvider.shouldTrigger(linePrefix(change.getPosition()), inserted)) {
-                hideAutoComplete();
-                triggerCompletion(end - 1);
-            } else if (completionTriggerOffset >= 0 && change.getPosition() > completionTriggerOffset
-                && change.getPosition() >= completionReplacementStart
-                && change.getRemovalEnd() == completionPrefixEnd
-                && inserted.codePoints().allMatch(editorFeatures()::isIdentifierPart)) {
-                completionPrefixEnd = end;
-                if (completionCandidates.isEmpty()) {
-                    triggerCompletion(completionTriggerOffset, end);
-                } else {
+                if (extendsPrefix && !completionCandidates.isEmpty()) {
+                    // Keep the shown names, such as locals and keywords, while a fuller request runs.
+                    completionPrefixEnd = end;
                     filterAutoComplete();
+                    triggerCompletion(end - 1, end);
+                } else {
+                    hideAutoComplete();
+                    triggerCompletion(end - 1);
+                }
+            } else if (extendsPrefix) {
+                completionPrefixEnd = end;
+                if (!completionCandidates.isEmpty()) {
+                    filterAutoComplete();
+                } else if (!completionPending) {
+                    triggerCompletion(completionTriggerOffset, end);
                 }
             } else {
                 hideAutoComplete();
@@ -2412,6 +2491,12 @@ public class CodeEditorPane extends TextEditorPane {
             }
         });
 
+        subscriptions.add(plainTextChanges().subscribe(change -> {
+            if (change.getRemoved().isEmpty() && change.getInserted().startsWith("(")) {
+                signatureCallOpened = true;
+            }
+        }));
+
         subscriptions.add(plainTextChanges()
             .successionEnds(Duration.ofMillis(120))
             .subscribe(change -> {
@@ -2419,11 +2504,17 @@ public class CodeEditorPane extends TextEditorPane {
                     return;
 
                 signatureEditPending = false;
+                if (signatureCallOpened) {
+                    // Typing an opening parenthesis asks for the call's parameters, like Ctrl+P.
+                    manualSignatureHelp = true;
+                    signatureCallOpened = false;
+                }
+
                 requestSignatureHelp(true);
             }));
 
         addEventFilter(KeyEvent.KEY_PRESSED, event -> {
-            if (event.getCode() == KeyCode.ESCAPE) {
+            if (event.getCode() == KeyCode.ESCAPE && !event.isConsumed()) {
                 hideSignatureHelp();
             }
         });
@@ -2608,6 +2699,12 @@ public class CodeEditorPane extends TextEditorPane {
         double aboveY = top - 6;
         double belowY = bottom + 6;
         boolean above = Settings.PARAMETER_POPUP_POSITION.getOrDefaultValue() == ParameterPopupPosition.ABOVE;
+        Popup completion = activeCompletionPopup.get();
+        boolean besideCompletion = completion != null && completion.isShowing();
+        if (besideCompletion) {
+            above = completion.getAnchorLocation() != PopupWindow.AnchorLocation.WINDOW_BOTTOM_LEFT;
+        }
+
         setSignaturePopupAnchor(above);
         double y = above ? aboveY : belowY;
         if (!signaturePopup.isShowing()) {
@@ -2621,7 +2718,7 @@ public class CodeEditorPane extends TextEditorPane {
         double roomBelow = available.getMaxY() - belowY;
         double preferredRoom = above ? roomAbove : roomBelow;
         double otherRoom = above ? roomBelow : roomAbove;
-        if (signaturePopup.getHeight() > preferredRoom && otherRoom > preferredRoom) {
+        if (!besideCompletion && signaturePopup.getHeight() > preferredRoom && otherRoom > preferredRoom) {
             setSignaturePopupAnchor(!above);
             signaturePopup.setAnchorY(above ? belowY : aboveY);
         }
@@ -2648,6 +2745,7 @@ public class CodeEditorPane extends TextEditorPane {
         invalidateSignatureRequest();
         manualSignatureHelp = false;
         signatureEditPending = false;
+        signatureCallOpened = false;
         activeSignatureHelp.set(List.of());
     }
 

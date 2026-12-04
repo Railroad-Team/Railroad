@@ -186,6 +186,14 @@ public class JavaLocalCompletionTest {
         }
     }
 
+    @Test
+    public void completesRecordComponentsAsParametersOnlyInsideTheCompactConstructor() {
+        assertEquals(List.of("count"), values("record Example(int count) { Example { co/*caret*/ } }").stream()
+            .map(CompletionItem::insertText).toList());
+        assertEquals("int", values("record Example(int count) { Example { co/*caret*/ } }").getFirst().detail());
+        assertTrue(values("record Example(int count) { int twice() { return co/*caret*/; } }").isEmpty());
+    }
+
     private static List<CompletionItem> values(String document) {
         int caret = document.indexOf("/*caret*/");
         String source = document.replace("/*caret*/", "");

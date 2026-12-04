@@ -27,6 +27,53 @@ public class JavaKeywordCompletionTest {
     }
 
     @Test
+    public void continuesDeclarationsAfterModifiersAndAnnotations() {
+        assertKeyword("class Example { public st| }", "st", "static");
+        assertKeyword("class Example { public static vo| }", "vo", "void");
+        assertKeyword("class Example { private fi| }", "fi", "final");
+        assertKeyword("class Example { @Deprecated public st| }", "st", "static");
+        assertKeyword("class Example { void run() { final i| } }", "i", "int");
+        assertKeyword("public cl|", "cl", "class");
+        assertNoKeyword("class Example { public pub| }", "public");
+    }
+
+    @Test
+    public void suggestsKeywordsThatContinueThePreviousStatement() {
+        assertKeyword("class Example { void run(boolean ready) { if (ready) {} el| } }", "el", "else");
+        assertKeyword("class Example { void run() { try {} cat| } }", "cat", "catch");
+        assertKeyword("class Example { void run() { try {} catch (Exception e) {} fin| } }", "fin", "finally");
+        assertNoKeyword("class Example { void run(boolean ready) { if (ready) {} else {} el| } }", "else");
+        assertNoKeyword("class Example { void run() { el| } }", "else");
+    }
+
+    @Test
+    public void suggestsJumpAndSwitchKeywordsOnlyWhereTheyApply() {
+        assertKeyword("class Example { void run() { while (true) { bre| } } }", "bre", "break");
+        assertKeyword("class Example { void run() { for (;;) { cont| } } }", "cont", "continue");
+        assertKeyword("class Example { void run(int x) { switch (x) { ca| } } }", "ca", "case");
+        assertKeyword("class Example { void run(int x) { switch (x) { case 1: break; def| } } }", "def", "default");
+        assertKeyword("class Example { int run(int x) { return switch (x) { default -> { yi| } }; } }", "yi", "yield");
+        assertNoKeyword("class Example { void run() { bre| } }", "break");
+        assertNoKeyword("class Example { void run() { while (true) { Runnable r = () -> { cont| }; } } }",
+            "continue");
+    }
+
+    @Test
+    public void suggestsClauseKeywordsAfterDeclarationHeadersAndImports() {
+        assertKeyword("class Example ext| {}", "ext", "extends");
+        assertKeyword("class Example impl| {}", "impl", "implements");
+        assertKeyword("class Example extends Object impl| {}", "impl", "implements");
+        assertKeyword("interface Example ext| {}", "ext", "extends");
+        assertKeyword("record Example(int value) impl| {}", "impl", "implements");
+        assertKeyword("class Example { void run() thr| {} }", "thr", "throws");
+        assertKeyword("package p;\nimp|", "imp", "import");
+        assertKeyword("pac|", "pac", "package");
+        assertKeyword("import sta|", "sta", "static");
+        assertKeyword("class Example { boolean run(Object value) { return value ins| } }", "ins", "instanceof");
+        assertNoKeyword("class Example { boolean run(Object value) { if (value != null) ins| } }", "instanceof");
+    }
+
+    @Test
     public void keepsKeywordsOutOfMemberSelectorsCommentsAndStrings() {
         for (String source : List.of(
             "class Example { void run() { this.| } }",
@@ -63,6 +110,11 @@ public class JavaKeywordCompletionTest {
         assertNotNull(result, source);
         assertEquals(source.indexOf('|') - prefix.length(), result.replacementStart());
         assertTrue(result.items().contains(CompletionItem.keyword(keyword)), source);
+    }
+
+    private static void assertNoKeyword(String source, String keyword) {
+        CompletionResult result = complete(source);
+        assertTrue(result == null || !result.items().contains(CompletionItem.keyword(keyword)), source);
     }
 
     private static CompletionResult complete(String source) {

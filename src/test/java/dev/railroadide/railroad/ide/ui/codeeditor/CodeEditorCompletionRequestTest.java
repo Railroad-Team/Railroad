@@ -698,7 +698,29 @@ public class CodeEditorCompletionRequestTest {
     }
 
     @Test
-    public void prefixTypedDuringARequestUsesTheCurrentRevisionAndCanBeRequestedAgain() throws Exception {
+    public void keywordsRankAboveOtherPrefixMatchesButNotAboveAnExactName() throws Exception {
+        try (Fixture fixture = open(context -> new FeatureResult<>(context, new CompletionResult(5, List.of(
+            new CompletionItem("st", "st"), new CompletionItem("stack", "stack"),
+            new CompletionItem("String", "String", "", "", CompletionItem.Kind.TYPE, false, false, null),
+            new CompletionItem("static", "static", "", "", CompletionItem.Kind.KEYWORD, false, false, null)))),
+            "this.", text -> text.endsWith("."))) {
+            fixture.request();
+            awaitRequests(fixture.editor.featureRequests);
+            onFx(() -> {
+                fixture.editor.appendText("s");
+                RRListView<CompletionItem> list = fixture.editor.activeCompletionList.get();
+                assertNotNull(list);
+                assertEquals("static", list.getItems().getFirst().insertText());
+                fixture.editor.appendText("t");
+                assertEquals(List.of("st", "static"),
+                    list.getItems().stream().map(CompletionItem::insertText).limit(2).toList());
+                return null;
+            });
+        }
+    }
+
+    @Test
+    public void prefixTypedDuringARequestFiltersItsResultAndCanBeRequestedAgain() throws Exception {
         var release = new CountDownLatch(1);
         try (Fixture fixture = open(context -> {
             if (((TextDocumentSnapshot) context.documentSnapshot()).text().equals("this.")) {
@@ -710,16 +732,16 @@ public class CodeEditorCompletionRequestTest {
         }, "this.", text -> text.endsWith("."))) {
             TestEditor editor = fixture.editor;
             try {
-                FeatureRequestContext old = fixture.request();
+                FeatureRequestContext pending = fixture.request();
                 onFx(() -> {
-                    editor.appendText("le");
+                    editor.appendText("l");
+                    editor.appendText("e");
                     return null;
                 });
 
-                assertTrue(old.cancellationToken().isCancellationRequested());
-                FeatureRequestContext replacement = fixture.provider.requests.poll(10, TimeUnit.SECONDS);
-                assertNotNull(replacement);
-                assertEquals("this.le", ((TextDocumentSnapshot) replacement.documentSnapshot()).text());
+                assertFalse(pending.cancellationToken().isCancellationRequested(),
+                    "Restarting on every keystroke would starve a slow provider while the user keeps typing");
+                assertNull(fixture.provider.requests.poll(200, TimeUnit.MILLISECONDS));
             } finally {
                 release.countDown();
             }
@@ -745,6 +767,47 @@ public class CodeEditorCompletionRequestTest {
             onFx(() -> {
                 editor.press(KeyCode.ENTER, false);
                 assertEquals("this.length", editor.getText());
+                return null;
+            });
+        }
+    }
+
+    @Test
+    public void aFullerRequestKeepsTheShownSuggestionsUntilItArrives() throws Exception {
+        var release = new CountDownLatch(1);
+        try (Fixture fixture = open(context -> {
+            String text = ((TextDocumentSnapshot) context.documentSnapshot()).text();
+            if (text.equals("this."))
+                return new FeatureResult<>(context, new CompletionResult(5, List.of(
+                    new CompletionItem("localCount", "localCount"), new CompletionItem("size", "size"))));
+
+            await(release);
+            return new FeatureResult<>(context, new CompletionResult(5, List.of(
+                new CompletionItem("localCount", "localCount"), new CompletionItem("LocalDate", "LocalDate"))));
+        }, "this.", text -> text.endsWith(".") || text.equals("l"))) {
+            TestEditor editor = fixture.editor;
+            try {
+                fixture.request();
+                awaitRequests(editor.featureRequests);
+                onFx(() -> {
+                    editor.appendText("l");
+                    editor.appendText("o");
+                    assertEquals(List.of(new CompletionItem("localCount", "localCount")),
+                        editor.activeCompletionList.get().getItems());
+                    return null;
+                });
+
+                FeatureRequestContext fuller = fixture.provider.requests.poll(10, TimeUnit.SECONDS);
+                assertNotNull(fuller);
+                assertEquals("this.l", ((TextDocumentSnapshot) fuller.documentSnapshot()).text());
+            } finally {
+                release.countDown();
+            }
+
+            awaitRequests(editor.featureRequests);
+            onFx(() -> {
+                assertEquals(List.of("localCount", "LocalDate"), editor.activeCompletionList.get().getItems()
+                    .stream().map(CompletionItem::insertText).toList());
                 return null;
             });
         }
