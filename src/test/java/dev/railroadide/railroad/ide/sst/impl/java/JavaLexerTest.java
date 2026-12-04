@@ -54,6 +54,23 @@ public class JavaLexerTest {
     }
 
     @Test
+    public void lineCommentAtEndOfInputIsACommentWithoutAnError() {
+        try (var lexer = new JavaLexer("int x; // last line")) {
+            Token<JavaTokenType> comment = null;
+            for (Token<JavaTokenType> token = lexer.nextToken(); token.type() != JavaTokenType.EOF; token = lexer
+                .nextToken()) {
+                comment = token;
+            }
+
+            assertNotNull(comment);
+            assertEquals(JavaTokenType.LINE_COMMENT, comment.type());
+            assertEquals("// last line", comment.lexeme());
+            assertEquals(TokenChannel.TRIVIA, comment.channel());
+            assertTrue(lexer.diagnostics().isEmpty());
+        }
+    }
+
+    @Test
     public void lexesRightShiftOperatorsIncludingAtEndOfInput() {
         List<Token<JavaTokenType>> tokens = JavaParserTestSupport.lexAll(">> >>> >>= >>>=");
 

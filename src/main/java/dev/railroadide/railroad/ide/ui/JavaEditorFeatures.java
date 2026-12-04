@@ -11,6 +11,7 @@ import dev.railroadide.railroad.ide.sst.impl.java.JavaSyntaxKinds;
 import dev.railroadide.railroad.ide.sst.impl.java.JavaSyntaxParser;
 import dev.railroadide.railroad.ide.sst.impl.java.JavaTokenType;
 import dev.railroadide.railroad.ide.sst.lexer.Token;
+import dev.railroadide.railroad.ide.sst.lexer.TokenChannel;
 import dev.railroadide.railroad.ide.sst.syntax.api.SyntaxKind;
 import dev.railroadide.railroad.ide.sst.syntax.api.SyntaxNode;
 import dev.railroadide.railroad.ide.sst.syntax.api.SyntaxToken;
@@ -38,6 +39,7 @@ import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
@@ -102,6 +104,140 @@ public final class JavaEditorFeatures implements EditorFeatures {
                 && Settings.AUTO_PAIR_INSIDE_STRINGS.getOrDefaultValue();
             default -> false;
         };
+    }
+
+    @Override
+    public @Nullable Character closingPair(String text, int caret, char typed) {
+        Token<JavaTokenType> token = tokenAt(text.substring(0, caret) + typed, caret);
+        if (token == null)
+            return null;
+
+        return switch (typed) {
+            case '"', '\'' -> token.type() == JavaTokenType.STRING_LITERAL && token.pos() == caret ? typed : null;
+            case '`' -> isMarkdownComment(token) ? typed : null;
+            case '<' -> token.type() == JavaTokenType.LEFT_ANGLED_BRACKET && token.pos() == caret
+                && startsTypeArguments(text, caret) ? '>' : null;
+            default -> null;
+        };
+    }
+
+    @Override
+    public boolean overtypesClosingPair(String text, int caret, char typed) {
+        Token<JavaTokenType> token = tokenAt(text, caret);
+        if (token == null)
+            return false;
+
+        return switch (typed) {
+            case '"' -> token.type() == JavaTokenType.STRING_LITERAL && token.lexeme().startsWith("\"")
+                && token.pos() < caret && token.endOffset() == caret + 1;
+            case '\'' -> token.type() == JavaTokenType.CHARACTER_LITERAL && token.endOffset() == caret + 1
+                || isEmptyCharacterLiteral(text, caret);
+            case '`' -> isMarkdownComment(token) && countBefore(text, caret, '`') % 2 == 1;
+            case '>' -> unclosedTypeArguments(text, caret) > 0;
+            default -> false;
+        };
+    }
+
+    @Override
+    public boolean deletesPair(String text, int caret) {
+        Token<JavaTokenType> token = tokenAt(text, caret - 1);
+        if (token == null)
+            return false;
+
+        char opening = text.charAt(caret - 1);
+        char closing = text.charAt(caret);
+        return switch (opening) {
+            case '"' -> closing == '"' && token.type() == JavaTokenType.STRING_LITERAL && token.pos() == caret - 1
+                && token.endOffset() == caret + 1;
+            case '\'' -> isEmptyCharacterLiteral(text, caret);
+            case '`' -> closing == '`' && isMarkdownComment(token);
+            case '<' -> closing == '>' && token.type() == JavaTokenType.LEFT_ANGLED_BRACKET;
+            default -> false;
+        };
+    }
+
+    /**
+     * Tests whether the caret sits between the quotes of {@code ''}, which the lexer reads as two unterminated
+     * literals.
+     */
+    private static boolean isEmptyCharacterLiteral(String text, int caret) {
+        if (caret == 0 || caret >= text.length() || text.charAt(caret - 1) != '\'' || text.charAt(caret) != '\'')
+            return false;
+
+        Token<JavaTokenType> opening = tokenAt(text, caret - 1);
+        return opening != null && opening.type() == JavaTokenType.STRING_LITERAL && opening.pos() == caret - 1
+            && opening.endOffset() == caret;
+    }
+
+    private static boolean isMarkdownComment(Token<JavaTokenType> token) {
+        return token.type() == JavaTokenType.LINE_COMMENT && token.lexeme().startsWith("///");
+    }
+
+    private static int countBefore(String text, int caret, char character) {
+        int lineStart = text.lastIndexOf('\n', caret - 1) + 1;
+        int count = 0;
+        for (int i = lineStart; i < caret; i++) {
+            if (text.charAt(i) == character) {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    /**
+     * Guesses whether {@code <} at an offset opens type arguments or parameters rather than comparing values: after
+     * a type-like name such as {@code List}, a dot as in {@code this.<T>call()}, or a modifier before a generic
+     * method.
+     */
+    private static boolean startsTypeArguments(String text, int offset) {
+        Token<JavaTokenType> previous = null;
+        try (var lexer = new JavaLexer(text.substring(0, offset))) {
+            while (true) {
+                Token<JavaTokenType> token = lexer.nextToken();
+                if (token.type() == JavaTokenType.EOF)
+                    break;
+
+                if (token.channel() == TokenChannel.DEFAULT) {
+                    previous = token;
+                }
+            }
+        }
+
+        if (previous == null)
+            return false;
+
+        if (previous.type() == JavaTokenType.DOT || previous.type().isModifier())
+            return true;
+
+        String name = previous.lexeme();
+        return previous.type() == JavaTokenType.IDENTIFIER && Character.isUpperCase(name.charAt(0))
+            && (name.length() == 1 || !name.equals(name.toUpperCase(Locale.ROOT)));
+    }
+
+    /**
+     * Counts the angle brackets opened and not yet closed in the statement before an offset.
+     */
+    private static int unclosedTypeArguments(String text, int offset) {
+        int depth = 0;
+        try (var lexer = new JavaLexer(text.substring(0, offset))) {
+            while (true) {
+                Token<JavaTokenType> token = lexer.nextToken();
+                switch (token.type()) {
+                    case EOF -> {
+                        return depth;
+                    }
+
+                    case SEMICOLON, OPEN_BRACE, CLOSE_BRACE -> depth = 0;
+                    case LEFT_ANGLED_BRACKET -> depth++;
+                    case RIGHT_ANGLED_BRACKET -> depth = Math.max(0, depth - 1);
+                    case RIGHT_SHIFT -> depth = Math.max(0, depth - 2);
+                    case UNSIGNED_RIGHT_SHIFT -> depth = Math.max(0, depth - 3);
+                    default -> {
+                    }
+                }
+            }
+        }
     }
 
     private static @Nullable Token<JavaTokenType> tokenAt(String text, int offset) {

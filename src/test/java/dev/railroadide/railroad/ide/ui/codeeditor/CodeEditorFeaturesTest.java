@@ -579,6 +579,103 @@ public class CodeEditorFeaturesTest {
         });
     }
 
+    @Test
+    public void typingJavaQuotesPairsThemAndMovesOverTheCloser() throws Exception {
+        Path file = Files.writeString(directory.resolve("Example.java"), "");
+        onFx(() -> {
+            try (CodeEditorPane editor = open(file, new JavaEditorFeatures(), CancellationToken.none())) {
+                assertTyped(editor, "call(|);", "\"", "call(\"|\");");
+                assertTyped(editor, "call(\"|\");", "a", "call(\"a|\");");
+                assertTyped(editor, "call(\"a|\");", "\"", "call(\"a\"|);");
+                assertTyped(editor, "char c = |;", "'", "char c = '|';");
+                assertTyped(editor, "char c = '|';", "x", "char c = 'x|';");
+                assertTyped(editor, "char c = 'x|';", "'", "char c = 'x'|;");
+                assertTyped(editor, "char c = '|';", "'", "char c = ''|;");
+
+                assertTyped(editor, "String s = \"it|\";", "'", "String s = \"it'|\";");
+                assertTyped(editor, "// don|", "'", "// don'|");
+                assertTyped(editor, "call(|value);", "\"", "call(\"|value);");
+                assertTyped(editor, "String s = \"say \\|\";", "\"", "String s = \"say \\\"|\";");
+
+                editor.replaceText("x = abc;");
+                editor.selectRange(4, 7);
+                typeCharacter(editor, "\"");
+                assertEquals("x = \"abc\";", editor.getText());
+                assertEquals("abc", editor.getSelectedText());
+            }
+
+            return null;
+        });
+    }
+
+    @Test
+    public void typingJavaAnglesPairsOnlyTypeArguments() throws Exception {
+        Path file = Files.writeString(directory.resolve("Example.java"), "");
+        onFx(() -> {
+            try (CodeEditorPane editor = open(file, new JavaEditorFeatures(), CancellationToken.none())) {
+                assertTyped(editor, "List| names;", "<", "List<|> names;");
+                assertTyped(editor, "List<String|> names;", ">", "List<String>| names;");
+                assertTyped(editor, "Map<String, List|> map;", "<", "Map<String, List<|>> map;");
+                assertTyped(editor, "Map<String, List<Integer|>> map;", ">", "Map<String, List<Integer>|> map;");
+                assertTyped(editor, "Map<String, List<Integer>|> map;", ">", "Map<String, List<Integer>>| map;");
+                assertTyped(editor, "public | void run() {}", "<", "public <|> void run() {}");
+                assertTyped(editor, "x = Collections.|", "<", "x = Collections.<|>");
+
+                assertTyped(editor, "if (i |)", "<", "if (i <|)");
+                assertTyped(editor, "if (MAX_SIZE |)", "<", "if (MAX_SIZE <|)");
+                assertTyped(editor, "if (i > 1 && i |)", ">", "if (i > 1 && i >|)");
+                assertTyped(editor, "// List|", "<", "// List<|");
+            }
+
+            return null;
+        });
+    }
+
+    @Test
+    public void typingJavaBackticksPairsThemOnlyInMarkdownComments() throws Exception {
+        Path file = Files.writeString(directory.resolve("Example.java"), "");
+        onFx(() -> {
+            try (CodeEditorPane editor = open(file, new JavaEditorFeatures(), CancellationToken.none())) {
+                assertTyped(editor, "/// Use |", "`", "/// Use `|`");
+                assertTyped(editor, "/// Use `value|`", "`", "/// Use `value`|");
+                assertTyped(editor, "// Use |", "`", "// Use `|");
+                assertTyped(editor, "int value = |;", "`", "int value = `|;");
+            }
+
+            return null;
+        });
+    }
+
+    @Test
+    public void backspaceInsideAnEmptyJavaPairDeletesBothCharacters() throws Exception {
+        Path file = Files.writeString(directory.resolve("Example.java"), "");
+        onFx(() -> {
+            try (CodeEditorPane editor = open(file, new JavaEditorFeatures(), CancellationToken.none())) {
+                assertBackspace(editor, "call(|);", "call|;");
+                assertBackspace(editor, "int[|] values;", "int| values;");
+                assertBackspace(editor, "Runnable r = () -> {|};", "Runnable r = () -> |;");
+                assertBackspace(editor, "call(\"|\");", "call(|);");
+                assertBackspace(editor, "char c = '|';", "char c = |;");
+                assertBackspace(editor, "List<|> names;", "List| names;");
+                assertBackspace(editor, "/// Use `|`", "/// Use |");
+
+                assertBackspace(editor, "call(\"a\"|\"b\");", "call(\"a|\"b\");");
+                assertBackspace(editor, "// call(|)", "// call|)");
+                assertBackspace(editor, "call(a|);", "call(|);");
+            }
+
+            return null;
+        });
+    }
+
+    private static void assertTyped(CodeEditorPane editor, String before, String typed, String after) {
+        editor.replaceText(before.replace("|", ""));
+        editor.moveTo(before.indexOf('|'));
+        typeCharacter(editor, typed);
+        assertEquals(after.replace("|", ""), editor.getText(), before);
+        assertEquals(after.indexOf('|'), editor.getCaretPosition(), before);
+    }
+
     private static void typeCharacter(CodeEditorPane editor, String character) {
         editor.fireEvent(new KeyEvent(KeyEvent.KEY_TYPED, character, "", KeyCode.UNDEFINED,
             false, false, false, false));

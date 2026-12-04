@@ -420,6 +420,8 @@ public class JavaLexer implements Lexer<JavaTokenType> {
 
                     consume();
                 }
+
+                return token(JavaTokenType.LINE_COMMENT, startOffset, startLine, startCol, TokenChannel.TRIVIA);
             } else if (current == '/' && peek(1) == '*') {
                 boolean isJavadoc = peek(2) == '*';
                 consume(2);

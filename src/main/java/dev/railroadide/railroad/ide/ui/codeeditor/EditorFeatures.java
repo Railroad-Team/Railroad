@@ -51,6 +51,44 @@ public interface EditorFeatures {
     }
 
     /**
+     * Chooses the closing character to insert after a typed opening character other than a bracket, such as a quote.
+     * The editor only pairs when the caret is followed by whitespace, a closing bracket or a separator.
+     *
+     * @param text current editor text, without the typed character
+     * @param caret offset at which the character is typed
+     * @param typed typed character
+     * @return closing character to insert after the caret, or {@code null} to insert only the typed character
+     */
+    default @Nullable Character closingPair(String text, int caret, char typed) {
+        return null;
+    }
+
+    /**
+     * Decides whether typing a closing character moves over the same character at the caret instead of inserting it.
+     * Brackets are handled by the editor; this covers the characters {@link #closingPair} can insert.
+     *
+     * @param text current editor text, whose character at {@code caret} equals {@code typed}
+     * @param caret caret offset
+     * @param typed typed character
+     * @return whether the caret should move over the existing character
+     */
+    default boolean overtypesClosingPair(String text, int caret, char typed) {
+        return false;
+    }
+
+    /**
+     * Decides whether Backspace between two characters of a pair other than brackets, such as an empty string
+     * literal, deletes both.
+     *
+     * @param text current editor text
+     * @param caret caret offset, between the opening and closing characters
+     * @return whether both characters should be deleted
+     */
+    default boolean deletesPair(String text, int caret) {
+        return false;
+    }
+
+    /**
      * Chooses the indentation of a new line when the language recognizes the surrounding syntax.
      *
      * @param text current editor text

@@ -304,6 +304,7 @@ public class CodeEditorPane extends TextEditorPane {
         installEditorFeatures();
         addEventFilter(KeyEvent.KEY_TYPED, this::handleBracketTyping);
         addEventFilter(KeyEvent.KEY_PRESSED, this::handleNewline);
+        addEventFilter(KeyEvent.KEY_PRESSED, this::handlePairDeletion);
     }
 
     private void handleBracketTyping(KeyEvent event) {
@@ -314,8 +315,10 @@ public class CodeEditorPane extends TextEditorPane {
         char bracket = typed.charAt(0);
         Character closing = OPENING_BRACKETS.get(bracket);
         Character opening = CLOSING_BRACKETS.get(bracket);
-        if (closing == null && opening == null)
+        if (closing == null && opening == null) {
+            handlePairTyping(event, bracket);
             return;
+        }
 
         IndexRange selection = getSelection();
         if (selection.getLength() != 0) {
@@ -346,6 +349,65 @@ public class CodeEditorPane extends TextEditorPane {
         }
 
         moveTo(caret + 1);
+        requestFollowCaret();
+        event.consume();
+    }
+
+    private void handlePairTyping(KeyEvent event, char typed) {
+        EditorFeatures features = editorFeatures();
+        String text = getText();
+        IndexRange selection = getSelection();
+        if (selection.getLength() != 0) {
+            Character closing = features.closingPair(text, selection.getStart(), typed);
+            if (closing != null) {
+                wrapSelection(selection, String.valueOf(typed), closing.toString());
+                requestFollowCaret();
+                event.consume();
+            }
+
+            return;
+        }
+
+        int caret = getCaretPosition();
+        if (caret < text.length() && text.charAt(caret) == typed && features.overtypesClosingPair(text, caret, typed)) {
+            moveTo(caret + 1);
+        } else {
+            Character closing = features.closingPair(text, caret, typed);
+            if (closing == null || caret < text.length() && !canPrecedeInsertedPair(text.charAt(caret)))
+                return;
+
+            insertText(caret, String.valueOf(typed) + closing);
+            moveTo(caret + 1);
+        }
+
+        requestFollowCaret();
+        event.consume();
+    }
+
+    private static boolean canPrecedeInsertedPair(char next) {
+        return Character.isWhitespace(next) || ")]}>;,:".indexOf(next) >= 0;
+    }
+
+    private void handlePairDeletion(KeyEvent event) {
+        if (event.isConsumed() || event.getCode() != KeyCode.BACK_SPACE || !isEditable() || event.isShiftDown()
+            || event.isControlDown() || event.isAltDown() || event.isMetaDown() || getSelection().getLength() != 0)
+            return;
+
+        int caret = getCaretPosition();
+        String text = getText();
+        if (caret == 0 || caret >= text.length())
+            return;
+
+        EditorFeatures features = editorFeatures();
+        char before = text.charAt(caret - 1);
+        Character closing = OPENING_BRACKETS.get(before);
+        boolean pair = closing != null
+            ? closing == text.charAt(caret) && features.allowsBracketPairing(text.substring(0, caret))
+            : features.deletesPair(text, caret);
+        if (!pair)
+            return;
+
+        deleteText(caret - 1, caret + 1);
         requestFollowCaret();
         event.consume();
     }
