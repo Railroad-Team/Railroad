@@ -12,6 +12,7 @@ import dev.railroadide.railroad.ide.sst.provider.api.RenamePreparation;
 import dev.railroadide.railroad.ide.sst.provider.api.RenameProposal;
 import dev.railroadide.railroad.ide.sst.provider.api.RenameProvider;
 import dev.railroadide.railroad.ide.sst.request.api.*;
+import dev.railroadide.railroad.ide.ui.codeeditor.SyntaxHighlightingProvider;
 import dev.railroadide.railroad.localization.L18n;
 import dev.railroadide.railroad.ui.RRButton;
 import dev.railroadide.railroad.ui.RRHBox;
@@ -43,6 +44,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.function.Supplier;
 import java.util.function.Consumer;
 import java.util.function.BiFunction;
+import java.util.function.Function;
 
 /**
  * Reviews an inline rename against a captured workspace, and applies the confirmed edit as one undoable step.
@@ -174,7 +176,7 @@ public final class RenameDialog implements AutoCloseable {
         details.setContent(changes);
         details.setExpanded(false);
         details.setAnimated(false);
-        changes.setPrefHeight(165);
+        changes.setMaxHeight(320);
         details.expandedProperty().addListener((_, _, _) -> resize());
 
         confirmButton.setVariant(ButtonVariant.PRIMARY);
@@ -348,7 +350,17 @@ public final class RenameDialog implements AutoCloseable {
     }
 
     /**
-     * Returns the lines of the shown preview: one per changed file or file rename, followed by its changes.
+     * Sets how the previewed code is syntax highlighted.
+     *
+     * @param highlighting provider for a document's language, returning null to leave it unhighlighted
+     * @see WorkspaceEditPreviewView#highlighting
+     */
+    public void setPreviewHighlighting(Function<DocumentUri, @Nullable SyntaxHighlightingProvider> highlighting) {
+        changes.setHighlighting(highlighting);
+    }
+
+    /**
+     * Returns the lines of the shown preview, as {@link WorkspaceEditPreviewView#lines()} describes them.
      *
      * @return preview lines in display order
      */

@@ -1,10 +1,12 @@
 package dev.railroadide.railroad.ide.ui.codeaction;
 
 import dev.railroadide.railroad.Railroad;
+import dev.railroadide.railroad.ide.sst.document.api.DocumentUri;
 import dev.railroadide.railroad.ide.sst.edit.api.WorkspaceEditPreview;
 import dev.railroadide.railroad.ide.sst.edit.api.WorkspaceEditProblem;
 import dev.railroadide.railroad.ide.sst.edit.api.WorkspaceEditResult;
 import dev.railroadide.railroad.ide.sst.provider.api.CodeAction;
+import dev.railroadide.railroad.ide.ui.codeeditor.SyntaxHighlightingProvider;
 import dev.railroadide.railroad.ide.ui.refactor.WorkspaceEditPreviewView;
 import dev.railroadide.railroad.localization.L18n;
 import dev.railroadide.railroad.ui.RRButton;
@@ -21,6 +23,7 @@ import javafx.scene.input.MouseButton;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
+import javafx.scene.text.Text;
 import javafx.stage.Popup;
 import org.jspecify.annotations.Nullable;
 import org.kordamp.ikonli.fontawesome6.FontAwesomeSolid;
@@ -33,6 +36,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletionException;
+import java.util.function.Function;
 
 /**
  * Popup listing the code actions of one discovery. The selected action is resolved lazily and its changes are
@@ -43,6 +47,10 @@ import java.util.concurrent.CompletionException;
  * The menu is keyboard driven: Up and Down select, Enter applies and Escape closes. Call on the JavaFX thread.
  */
 public final class CodeActionMenu implements AutoCloseable {
+    private static final double MIN_WIDTH = 380;
+    private static final double MAX_WIDTH = 820;
+    private static final double MAX_PREVIEW_HEIGHT = 340;
+
     private final CodeActionController controller;
     private final CodeActionController.Discovery discovery;
     private final Runnable onApplied;
@@ -50,7 +58,8 @@ public final class CodeActionMenu implements AutoCloseable {
     private final RRListView<CodeAction> list = new RRListView<>();
     private final Label status = new Label();
     private final WorkspaceEditPreviewView preview = new WorkspaceEditPreviewView();
-    private final VBox previewPane = new VBox(4, new LocalizedLabel("railroad.code_actions.preview"), preview);
+    private final VBox previewPane = new VBox(preview);
+    private final VBox content = new VBox();
     private final RRButton apply = RRButton.primary("railroad.code_actions.apply");
     private final Map<CodeAction, CodeActionController.Resolution> resolutions = new HashMap<>();
     private @Nullable CodeAction pendingChoice;
@@ -118,10 +127,11 @@ public final class CodeActionMenu implements AutoCloseable {
         footer.setAlignment(Pos.CENTER_LEFT);
 
         preview.getStyleClass().add("code-action-preview");
+        preview.setMaxHeight(MAX_PREVIEW_HEIGHT);
         previewPane.getStyleClass().add("code-action-preview-pane");
         previewPane.managedProperty().bind(previewPane.visibleProperty());
         previewPane.setVisible(false);
-        var content = new VBox(header, list, previewPane, footer);
+        content.getChildren().setAll(header, list, previewPane, footer);
         content.getStyleClass().add("code-action-menu");
         content.addEventFilter(KeyEvent.KEY_PRESSED, event -> {
             if (event.getCode() == KeyCode.ENTER) {
@@ -154,6 +164,7 @@ public final class CodeActionMenu implements AutoCloseable {
 
         if (owner.getScene() != null && owner.getScene().getWindow() != null
             && owner.getScene().getWindow().isShowing()) {
+            fitWidth();
             popup.show(owner, screenX, screenY);
         }
 
@@ -243,7 +254,17 @@ public final class CodeActionMenu implements AutoCloseable {
     }
 
     /**
-     * Returns the previewed changes of the selected action.
+     * Sets how the previewed code is syntax highlighted.
+     *
+     * @param highlighting provider for a document's language, returning null to leave it unhighlighted
+     * @see WorkspaceEditPreviewView#highlighting
+     */
+    public void setPreviewHighlighting(Function<DocumentUri, @Nullable SyntaxHighlightingProvider> highlighting) {
+        preview.setHighlighting(highlighting);
+    }
+
+    /**
+     * Returns the previewed changes of the selected action, as {@link WorkspaceEditPreviewView#lines()} describes them.
      *
      * @return preview lines in display order
      */
@@ -322,9 +343,10 @@ public final class CodeActionMenu implements AutoCloseable {
         WorkspaceEditPreview changes = resolution.preview();
         previewPane.setVisible(changes != null);
         if (changes != null) {
-            int rows = preview.show(changes) + changes.documents().size() + changes.resources().size();
-            preview.setPrefHeight(Math.clamp(rows + 1, 3, 7) * 24);
+            preview.show(changes);
         }
+
+        fitWidth();
 
         boolean ready = resolution.status() == CodeActionController.Status.READY;
         apply.setDisable(!ready);
@@ -334,6 +356,19 @@ public final class CodeActionMenu implements AutoCloseable {
         }
 
         status.setText(ready ? L18n.localize("railroad.code_actions.ready") : resolution.message());
+    }
+
+    /**
+     * Widens the menu to show its action titles and previewed code without truncation, within limits.
+     */
+    private void fitWidth() {
+        var measure = new Text();
+        double titles = list.getItems().stream().mapToDouble(action -> {
+            measure.setText(action.title());
+            return measure.getLayoutBounds().getWidth();
+        }).max().orElse(0) + 64;
+        double changes = previewPane.isVisible() ? preview.prefWidth(-1) + 26 : 0;
+        content.setPrefWidth(Math.clamp(Math.max(titles, changes), MIN_WIDTH, MAX_WIDTH));
     }
 
     private static final class ActionCell extends ListCell<CodeAction> {

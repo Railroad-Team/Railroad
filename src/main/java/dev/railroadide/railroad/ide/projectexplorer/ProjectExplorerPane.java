@@ -9,6 +9,7 @@ import dev.railroadide.railroad.ide.edit.WorkspaceEditService;
 import dev.railroadide.railroad.ide.language.LanguageSupportRegistry;
 import dev.railroadide.railroad.ide.sst.provider.api.SstCapabilities;
 import dev.railroadide.railroad.ide.ui.refactor.RenameDialog;
+import dev.railroadide.railroad.ide.ui.refactor.WorkspaceEditPreviewView;
 import dev.railroadide.railroad.localization.L18n;
 import dev.railroadide.railroad.ide.sst.provider.api.ProviderExecutor;
 import java.time.Duration;
@@ -389,6 +390,7 @@ public class ProjectExplorerPane extends RRVBox implements WatchTask.FileChangeL
             }
         });
 
+        renameDialog.setPreviewHighlighting(WorkspaceEditPreviewView.highlighting(project));
         renameDialog.show(getScene().getWindow());
     }
 

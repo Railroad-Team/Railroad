@@ -513,11 +513,12 @@ public class CodeActionControllerTest {
         CodeActionMenu menu = onFx(() -> new CodeActionMenu(controller, discovery, () -> {
         }));
 
-        List<String> expected = List.of(
-            "  1:  package p;  →  package p; ⏎ import a.A;",
-            "  3:  import a.B;  →  ",
-            "  4:  import a.C;  →  import a.Ba; ⏎ import a.C;",
-            "  6:  class D {}  →  class E {}");
+        String header = previewHeader("D.java", "railroad.preview.change", 1);
+        List<List<String>> expected = List.of(
+            List.of(header, "    1 package p;", "  + 2", "  + 3 import a.A;", "    4", "    5 import a.B;"),
+            List.of(header, "    1 package p;", "    2", "  - 3 import a.B;", "    3 import a.C;", "    4"),
+            List.of(header, "    2", "    3 import a.B;", "  + 4 import a.Ba;", "    5 import a.C;", "    6"),
+            List.of(header, "    4 import a.C;", "    5", "  - 6 class D {}", "  + 6 class E {}"));
         for (int index = 0; index < expected.size(); index++) {
             int selected = index;
             onFx(() -> {
@@ -526,9 +527,7 @@ public class CodeActionControllerTest {
             });
 
             awaitFx(() -> menu.statusText().equals(L18n.localize("railroad.code_actions.ready")));
-            assertEquals(2, onFx(menu::previewLines).size(), "One file and one change");
-            assertEquals(expected.get(index), onFx(menu::previewLines).get(1),
-                discovery.actions().get(index).title());
+            assertEquals(expected.get(index), onFx(menu::previewLines), discovery.actions().get(index).title());
         }
 
         Resolution insertion = resolve(discovery, discovery.actions().getFirst());
@@ -540,6 +539,37 @@ public class CodeActionControllerTest {
             menu.close();
             return null;
         });
+    }
+
+    @Test
+    public void previewsSeparateDistantChangesAndMergeChangesOnOneLine() throws Exception {
+        var text = new StringBuilder();
+        for (int line = 0; line < 12; line++) {
+            text.append('a').append(line).append("\r\n");
+        }
+
+        TextDocumentSnapshot document = disk("N.java", text.toString());
+        provider.actions = (context, request) -> List.of(CodeAction.resolved("Edit", WorkspaceEdit.builder("Edit")
+            .replace(document, replacement(4, 5, "b"), replacement(5, 6, "Y"), replacement(40, 43, "z"))
+            .build()));
+        Discovery discovery = discover(document, CodeActionRequest.at(0));
+        CodeActionMenu menu = onFx(() -> new CodeActionMenu(controller, discovery, () -> {
+        }));
+
+        awaitFx(() -> menu.statusText().equals(L18n.localize("railroad.code_actions.ready")));
+        assertEquals(List.of(previewHeader("N.java", "railroad.preview.changes", 3),
+            "    1 a0", "  - 2 a1", "  + 2 bY", "    3 a2", "    4 a3",
+            "  ⋯",
+            "    9 a8", "    10 a9", "  - 11 a10", "  + 11 z", "    12 a11"), onFx(menu::previewLines));
+        onFx(() -> {
+            menu.close();
+            return null;
+        });
+    }
+
+    private static String previewHeader(String file, String changesKey, int changes) {
+        return file + " (" + L18n.localize(changesKey, changes) + " · "
+            + L18n.localize("railroad.preview.target.disk") + ")";
     }
 
     private static void awaitFx(Callable<Boolean> condition) throws Exception {

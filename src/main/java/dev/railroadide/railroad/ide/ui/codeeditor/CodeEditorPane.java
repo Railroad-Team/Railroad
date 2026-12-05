@@ -23,6 +23,7 @@ import dev.railroadide.railroad.ide.ui.codeaction.CodeActionController;
 import dev.railroadide.railroad.ide.ui.codeaction.CodeActionMenu;
 import dev.railroadide.railroad.ide.ui.navigation.UsagesPane;
 import dev.railroadide.railroad.ide.ui.refactor.RenameDialog;
+import dev.railroadide.railroad.ide.ui.refactor.WorkspaceEditPreviewView;
 import dev.railroadide.railroad.ide.ui.refactor.InlineRenameEditor;
 import dev.railroadide.railroad.ide.ui.codeeditor.find.EditorFindHost;
 import dev.railroadide.railroad.localization.L18n;
@@ -1253,6 +1254,7 @@ public class CodeEditorPane extends TextEditorPane {
             }
         });
 
+        activeRenameDialog.setPreviewHighlighting(WorkspaceEditPreviewView.highlighting(project));
         activeRenameDialog.show(getScene().getWindow());
     }
 
@@ -1370,6 +1372,7 @@ public class CodeEditorPane extends TextEditorPane {
             hideAutoComplete();
             hideSignatureHelp();
             var menu = new CodeActionMenu(Objects.requireNonNull(codeActions), discovery, this::requestFocus);
+            menu.setPreviewHighlighting(WorkspaceEditPreviewView.highlighting(project));
             activeCodeActionMenu = menu;
             Point2D anchor = getCaretBounds()
                 .map(bounds -> new Point2D(bounds.getMinX(), bounds.getMaxY()))

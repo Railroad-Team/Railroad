@@ -599,8 +599,10 @@ public class CodeActionEditorIntegrationTest {
         CodeActionMenu menu = openMenu();
         assertEquals(List.of("Import 'java.util.ArrayList'"), titles(menu));
         awaitFx(() -> !menu.previewLines().isEmpty());
-        assertEquals("  1:  package p;  →  package p; ⏎ import java.util.ArrayList;",
-            onFx(menu::previewLines).get(1));
+        List<String> lines = onFx(menu::previewLines);
+        assertTrue(lines.contains("  + 3 import java.util.ArrayList;"), lines::toString);
+        assertTrue(lines.contains("    1 package p;"), lines::toString);
+        assertTrue(lines.stream().noneMatch(line -> line.startsWith("  - ")), lines::toString);
 
         pressInMenu(KeyCode.ENTER);
         String imported = source.replace("package p;\n", "package p;\n\nimport java.util.ArrayList;\n");
