@@ -550,7 +550,12 @@ public class CodeEditorPane extends TextEditorPane {
         }
     }
 
-    private EditorFeatures editorFeatures() {
+    /**
+     * Returns the language's editing rules, or the language-neutral defaults once the language provider has ended.
+     *
+     * @return editing rules in effect
+     */
+    public EditorFeatures editorFeatures() {
         return providerLifetime.isCancellationRequested() ? EditorFeatures.DEFAULT : editorFeatures;
     }
 

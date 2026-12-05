@@ -130,4 +130,31 @@ public interface EditorFeatures {
     default boolean isIdentifierPart(int codePoint) {
         return Character.isJavaIdentifierPart(codePoint);
     }
+
+    /**
+     * Returns the marker that starts a comment running to the end of the line, used to toggle line comments.
+     *
+     * @return the marker, such as {@code //}, or null when the language has no line comments
+     */
+    default @Nullable String lineComment() {
+        return null;
+    }
+
+    /**
+     * Returns the markers that enclose a block comment, used to toggle block comments.
+     *
+     * @return the markers, or null when the language has no block comments
+     */
+    default @Nullable BlockComment blockComment() {
+        return null;
+    }
+
+    /**
+     * Markers enclosing a block comment.
+     *
+     * @param start opening marker, such as {@code /*}
+     * @param end closing marker
+     */
+    record BlockComment(String start, String end) {
+    }
 }

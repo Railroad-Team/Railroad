@@ -15,6 +15,7 @@ import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyCombination;
 import org.fxmisc.richtext.GenericStyledArea;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 
@@ -32,7 +33,10 @@ public final class EditCommands {
     /**
      * Redoes the last undone edit in the focused text input.
      */
-    public static final Command<Void> REDO = register("redo", KeyCode.Y);
+    public static final Command<Void> REDO = register("redo", KeyCode.Y,
+        new KeybindData(KeyCode.Z, new KeyCombination.Modifier[]{KeyCombination.SHORTCUT_DOWN,
+            KeyCombination.SHIFT_DOWN}));
+
     /**
      * Cuts the current selection.
      */
@@ -131,11 +135,14 @@ public final class EditCommands {
         return Services.EDITOR_TAB_MANAGER.activeTab().map(t -> (Node) t.findHost().editingSurface()).orElse(null);
     }
 
-    private static Command<Void> register(String action, KeyCode key) {
+    private static Command<Void> register(String action, KeyCode key, KeybindData... alternatives) {
+        List<KeybindData> keys = new ArrayList<>();
+        keys.add(new KeybindData(key, new KeyCombination.Modifier[]{KeyCombination.SHORTCUT_DOWN}));
+
+        keys.addAll(List.of(alternatives));
         return CommandRegistry.register(new Command<>("railroad:edit_" + action,
             "railroad.menu.edit." + action, c -> enabled(action, target(c)),
-            c -> execute(action, target(c), c),
-            List.of(new KeybindData(key, new KeyCombination.Modifier[]{KeyCombination.SHORTCUT_DOWN})), Void.class));
+            c -> execute(action, target(c), c), List.copyOf(keys), Void.class));
     }
 
     private static boolean enabled(String action, Node target) {

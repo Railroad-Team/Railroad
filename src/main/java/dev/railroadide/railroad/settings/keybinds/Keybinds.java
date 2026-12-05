@@ -284,6 +284,41 @@ public class Keybinds {
         Commands.DELETE_PREVIOUS_WORD_ON_LINE);
 
     /**
+     * Comments out or uncomments the selected lines.
+     */
+    public static final Keybind TOGGLE_LINE_COMMENT = registerCodeEditorCommand(Commands.TOGGLE_LINE_COMMENT);
+
+    /**
+     * Encloses the selection in a block comment or removes its comment markers.
+     */
+    public static final Keybind TOGGLE_BLOCK_COMMENT = registerCodeEditorCommand(Commands.TOGGLE_BLOCK_COMMENT);
+
+    /**
+     * Duplicates the selection, or the caret's line when nothing is selected.
+     */
+    public static final Keybind DUPLICATE_LINES = registerCodeEditorCommand(Commands.DUPLICATE_LINES);
+
+    /**
+     * Deletes the selected lines.
+     */
+    public static final Keybind DELETE_LINES = registerCodeEditorCommand(Commands.DELETE_LINES);
+
+    /**
+     * Moves the selected lines above the previous line.
+     */
+    public static final Keybind MOVE_LINES_UP = registerCodeEditorCommand(Commands.MOVE_LINES_UP);
+
+    /**
+     * Moves the selected lines below the next line.
+     */
+    public static final Keybind MOVE_LINES_DOWN = registerCodeEditorCommand(Commands.MOVE_LINES_DOWN);
+
+    /**
+     * Joins the selected lines, or the caret's line and the next one.
+     */
+    public static final Keybind JOIN_LINES = registerCodeEditorCommand(Commands.JOIN_LINES);
+
+    /**
      * Closes the active or targeted editor tab.
      */
     public static final Keybind CLOSE_EDITOR_TAB = registerEditorTabCommand(Commands.CLOSE_EDITOR_TAB);
@@ -361,6 +396,13 @@ public class Keybinds {
         SHOW_CODE_ACTIONS.resetKeys();
         PARAMETER_INFO.resetKeys();
         DELETE_PREVIOUS_WORD_ON_LINE.resetKeys();
+        TOGGLE_LINE_COMMENT.resetKeys();
+        TOGGLE_BLOCK_COMMENT.resetKeys();
+        DUPLICATE_LINES.resetKeys();
+        DELETE_LINES.resetKeys();
+        MOVE_LINES_UP.resetKeys();
+        MOVE_LINES_DOWN.resetKeys();
+        JOIN_LINES.resetKeys();
         CLOSE_EDITOR_TAB.resetKeys();
         REOPEN_CLOSED_EDITOR_TAB.resetKeys();
         SELECT_EDITOR_TAB_BY_NUMBER.resetKeys();

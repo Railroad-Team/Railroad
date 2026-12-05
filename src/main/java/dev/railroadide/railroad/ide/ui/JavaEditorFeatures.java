@@ -582,4 +582,14 @@ public final class JavaEditorFeatures implements EditorFeatures {
             breakpoints.close();
         }
     }
+
+    @Override
+    public String lineComment() {
+        return "//";
+    }
+
+    @Override
+    public BlockComment blockComment() {
+        return new BlockComment("/*", "*/");
+    }
 }

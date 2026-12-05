@@ -46,4 +46,14 @@ public final class GroovyEditorFeatures implements EditorFeatures {
 
         return false;
     }
+
+    @Override
+    public String lineComment() {
+        return "//";
+    }
+
+    @Override
+    public BlockComment blockComment() {
+        return new BlockComment("/*", "*/");
+    }
 }
