@@ -5,18 +5,25 @@ import dev.railroadide.railroad.ide.language.impl.NbtLanguageSupport;
 import dev.railroadide.railroad.ide.sst.document.api.DocumentId;
 import dev.railroadide.railroad.ide.ui.editor.EditorFileBacking;
 import dev.railroadide.railroad.ide.ui.editor.FileBackedEditor;
+import dev.railroadide.railroad.minecraft.nbt.NbtTag;
+import dev.railroadide.railroad.minecraft.nbt.snbt.SnbtParser;
 import javafx.application.Platform;
 import javafx.scene.Scene;
+import javafx.scene.control.ContextMenu;
 import javafx.scene.control.Label;
+import javafx.scene.control.MenuItem;
 import javafx.scene.control.TreeCell;
 import javafx.scene.control.TreeItem;
 import javafx.scene.control.TreeView;
 import javafx.scene.image.ImageView;
+import javafx.scene.input.Clipboard;
+import javafx.scene.input.DataFormat;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.input.MouseButton;
 import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.HBox;
+import javafx.stage.WindowEvent;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -27,6 +34,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
@@ -36,6 +44,8 @@ import java.util.stream.Collectors;
 import static org.junit.jupiter.api.Assertions.*;
 
 public class NbtViewerPaneTest {
+    private static final String NOTHING_COPIED = "nothing copied";
+
     @TempDir
     public Path tempDirectory;
 
@@ -232,6 +242,121 @@ public class NbtViewerPaneTest {
             });
         } finally {
             close(view);
+        }
+    }
+
+    @Test
+    public void copiesTheSelectedTagAsCompactOrFormattedSnbt() throws Exception {
+        EditorOpenView view = open(Files.write(tempDirectory.resolve("level.dat"),
+            fixture("all_tags.uncompressed.nbt")));
+        try {
+            onFxThread(() -> {
+                NbtViewerPane pane = pane(view);
+                TreeView<NbtViewerPane.NbtNode> tree = pane.treeView();
+                tree.getSelectionModel().select(child(tree.getRoot(), "byteMin"));
+                assertEquals("-128b", copied(() -> pane.copySelected(false)));
+
+                tree.getSelectionModel().select(child(tree.getRoot(), "listOfStrings"));
+                assertEquals("[\"a\",\"b\",\"\"]", copied(() -> pane.copySelected(false)));
+                assertEquals("[\n  \"a\",\n  \"b\",\n  \"\"\n]", copied(() -> pane.copySelected(true)));
+                return null;
+            });
+        } finally {
+            close(view);
+        }
+    }
+
+    @Test
+    public void copiesTheRootAsSnbtThatParsesBackToTheSameEntries() throws Exception {
+        EditorOpenView view = open(Files.write(tempDirectory.resolve("level.dat"),
+            fixture("all_tags.uncompressed.nbt")));
+        try {
+            onFxThread(() -> {
+                NbtViewerPane pane = pane(view);
+                TreeView<NbtViewerPane.NbtNode> tree = pane.treeView();
+                tree.getSelectionModel().select(tree.getRoot());
+                List<String> labels = tree.getRoot().getChildren().stream()
+                    .map(child -> child.getValue().label())
+                    .toList();
+                for (boolean prettyPrint : new boolean[]{false, true}) {
+                    NbtTag.CompoundTag copied = assertInstanceOf(NbtTag.CompoundTag.class,
+                        SnbtParser.parse(copied(() -> pane.copySelected(prettyPrint))));
+                    assertEquals(labels, List.copyOf(copied.entries().keySet()));
+                }
+
+                return null;
+            });
+        } finally {
+            close(view);
+        }
+    }
+
+    @Test
+    public void copiesWithTheContextMenuAndTheCopyShortcut() throws Exception {
+        EditorOpenView view = open(Files.write(tempDirectory.resolve("level.dat"),
+            fixture("all_tags.uncompressed.nbt")));
+        try {
+            onFxThread(() -> {
+                NbtViewerPane pane = pane(view);
+                TreeView<NbtViewerPane.NbtNode> tree = pane.treeView();
+                tree.getSelectionModel().select(child(tree.getRoot(), "intArray"));
+                ContextMenu menu = tree.getContextMenu();
+                assertEquals(2, menu.getItems().size());
+                assertEquals("[I;0,1,-1,2147483647,-2147483648]", copied(() -> menu.getItems().get(0).fire()));
+                assertEquals("[I; 0, 1, -1, 2147483647, -2147483648]",
+                    copied(() -> menu.getItems().get(1).fire()));
+
+                boolean mac = System.getProperty("os.name").startsWith("Mac");
+                assertEquals("[I;0,1,-1,2147483647,-2147483648]", copied(() -> tree.fireEvent(
+                    new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.C, false, !mac, false, mac))));
+                return null;
+            });
+        } finally {
+            close(view);
+        }
+    }
+
+    @Test
+    public void copiesNothingFromTheShowMoreRow() throws Exception {
+        EditorOpenView view = open(Files.write(tempDirectory.resolve("level.dat"),
+            fixture("all_tags.uncompressed.nbt")));
+        try {
+            onFxThread(() -> {
+                NbtViewerPane pane = pane(view);
+                TreeView<NbtViewerPane.NbtNode> tree = pane.treeView();
+                TreeItem<NbtViewerPane.NbtNode> array = child(tree.getRoot(), "byteArray");
+                array.setExpanded(true);
+                tree.getSelectionModel().select(array.getChildren().getLast());
+                assertEquals(NOTHING_COPIED, copied(() -> pane.copySelected(false)));
+
+                ContextMenu menu = tree.getContextMenu();
+                menu.getOnShowing().handle(new WindowEvent(menu, WindowEvent.WINDOW_SHOWING));
+                assertTrue(menu.getItems().stream().allMatch(MenuItem::isDisable));
+
+                tree.getSelectionModel().select(array);
+                menu.getOnShowing().handle(new WindowEvent(menu, WindowEvent.WINDOW_SHOWING));
+                assertTrue(menu.getItems().stream().noneMatch(MenuItem::isDisable));
+                return null;
+            });
+        } finally {
+            close(view);
+        }
+    }
+
+    /**
+     * Runs a copy action and returns what it put on the clipboard, restoring the clipboard's previous text after.
+     */
+    private static String copied(Runnable action) {
+        Clipboard clipboard = Clipboard.getSystemClipboard();
+        String previous = clipboard.getString();
+        try {
+            clipboard.setContent(Map.of(DataFormat.PLAIN_TEXT, NOTHING_COPIED));
+            action.run();
+            return clipboard.getString();
+        } finally {
+            if (previous != null) {
+                clipboard.setContent(Map.of(DataFormat.PLAIN_TEXT, previous));
+            }
         }
     }
 

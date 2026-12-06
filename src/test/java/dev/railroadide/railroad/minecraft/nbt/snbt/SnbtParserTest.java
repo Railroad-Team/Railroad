@@ -33,6 +33,18 @@ public class SnbtParserTest {
     }
 
     @Test
+    public void parsesWrittenSnbtBackToTheSameTree() throws IOException {
+        NbtTag.CompoundTag binaryRoot = assertInstanceOf(NbtTag.CompoundTag.class,
+            NbtParser.parse(fixture("all_tags.uncompressed.nbt")));
+        NbtTag level = binaryRoot.entries().get("Level");
+        for (boolean prettyPrint : new boolean[]{false, true}) {
+            var snbt = new StringBuilder();
+            level.writeSnbt(snbt, 0, prettyPrint);
+            assertSameTree(level, SnbtParser.parse(snbt.toString()), "Level");
+        }
+    }
+
+    @Test
     public void parsesEveryNumericSuffix() {
         assertEquals(new NbtTag.ByteTag((byte) 1), SnbtParser.parse("1b"));
         assertEquals(new NbtTag.ByteTag((byte) 1), SnbtParser.parse("1B"));
@@ -201,7 +213,8 @@ public class SnbtParserTest {
         assertEquals(new NbtTag.ListTag(NbtTagType.STRING.getId(),
             List.of(new NbtTag.StringTag("a"), new NbtTag.StringTag("b"))), SnbtParser.parse("[\"a\", b]"));
         assertEquals(new NbtTag.ListTag(NbtTagType.COMPOUND.getId(),
-            List.of(new NbtTag.CompoundTag(Map.of()), new NbtTag.CompoundTag(Map.of("a", new NbtTag.ByteTag((byte) 1))))),
+            List.of(new NbtTag.CompoundTag(Map.of()),
+                new NbtTag.CompoundTag(Map.of("a", new NbtTag.ByteTag((byte) 1))))),
             SnbtParser.parse("[{}, {a: true}]"));
     }
 
@@ -287,6 +300,32 @@ public class SnbtParserTest {
     }
 
     @Test
+    public void reportsTheOffsetAndReasonOfErrors() {
+        SnbtParseException duplicate = assertInstanceOf(SnbtParseException.class, assertParseError("{a: 1, a: 2}"));
+        assertEquals(7, duplicate.offset());
+        assertEquals("Duplicate key 'a' in compound tag", duplicate.reason());
+        assertTrue(duplicate.getMessage().startsWith(duplicate.reason() + " at line 1, column 8"),
+            duplicate.getMessage());
+
+        SnbtParseException atEnd = assertInstanceOf(SnbtParseException.class, assertParseError("{a: 1"));
+        assertEquals(5, atEnd.offset());
+
+        SnbtParseException trailing = assertInstanceOf(SnbtParseException.class, assertParseError("{} x"));
+        assertEquals(3, trailing.offset());
+    }
+
+    @Test
+    public void recognisesNumbersTheSameWayItParsesThem() {
+        for (String number : List.of("1b", "2S", "3", "-4L", "5.5f", "6D", ".5", "3.", "1.5e3", "+7", "128b")) {
+            assertTrue(SnbtParser.isNumber(number), number);
+        }
+
+        for (String word : List.of("abc", "01", "1e5", "1.5.5", "true", "1bb", "-", "")) {
+            assertFalse(SnbtParser.isNumber(word), word);
+        }
+    }
+
+    @Test
     public void acceptsNestingUpToTheDepthLimit() {
         int maxDepth = Settings.NBT_MAX_DEPTH.getOrDefaultValue();
         NbtTag compound = SnbtParser.parse("{a:".repeat(maxDepth - 1) + "{}" + "}".repeat(maxDepth - 1));
@@ -325,8 +364,8 @@ public class SnbtParserTest {
         if (expected instanceof NbtTag.CompoundTag expectedCompound) {
             Map<String, NbtTag> actualEntries = ((NbtTag.CompoundTag) actual).entries();
             assertEquals(List.copyOf(expectedCompound.entries().keySet()), List.copyOf(actualEntries.keySet()), path);
-            expectedCompound.entries().forEach((key, value) ->
-                assertSameTree(value, actualEntries.get(key), path + "." + key));
+            expectedCompound.entries()
+                .forEach((key, value) -> assertSameTree(value, actualEntries.get(key), path + "." + key));
         } else if (expected instanceof NbtTag.ListTag expectedList) {
             NbtTag.ListTag actualList = (NbtTag.ListTag) actual;
             assertEquals(expectedList.entries().size(), actualList.entries().size(), path);

@@ -1,6 +1,7 @@
 package dev.railroadide.railroad.minecraft.nbt;
 
 import dev.railroadide.railroad.AppResources;
+import dev.railroadide.railroad.minecraft.nbt.snbt.SnbtParser;
 import javafx.scene.Node;
 import javafx.scene.control.Label;
 import javafx.scene.image.Image;
@@ -21,6 +22,10 @@ public interface NbtTag {
         return null;
     }
 
+    default void writeSnbt(StringBuilder builder, int indentLevel, boolean prettyPrint) {
+        builder.append(this);
+    }
+
     /**
      * Returns the tags shown beneath this tag, keyed by a label that is unique among them, in display order.
      *
@@ -34,6 +39,39 @@ public interface NbtTag {
         var label = new Label(text);
         label.getStyleClass().add(className);
         return label;
+    }
+
+    private static void writeSnbtKey(StringBuilder builder, String key) {
+        if (!key.isEmpty() && key.chars().allMatch(character -> SnbtParser.isBareCharacter((char) character))) {
+            builder.append(key);
+        } else {
+            writeSnbtString(builder, key);
+        }
+    }
+
+    private static void writeSnbtString(StringBuilder builder, String value) {
+        builder.append('"');
+        for (int index = 0; index < value.length(); index++) {
+            char character = value.charAt(index);
+            switch (character) {
+                case '"' -> builder.append("\\\"");
+                case '\\' -> builder.append("\\\\");
+                case '\n' -> builder.append("\\n");
+                case '\r' -> builder.append("\\r");
+                case '\t' -> builder.append("\\t");
+                case '\b' -> builder.append("\\b");
+                case '\f' -> builder.append("\\f");
+                default -> {
+                    if (Character.isISOControl(character)) {
+                        builder.append(String.format("\\u%04x", (int) character));
+                    } else {
+                        builder.append(character);
+                    }
+                }
+            }
+        }
+
+        builder.append('"');
     }
 
     record EndTag() implements NbtTag {
@@ -66,6 +104,11 @@ public interface NbtTag {
         public Node render() {
             return defaultRender(String.valueOf(value), "nbt-byte");
         }
+
+        @Override
+        public void writeSnbt(StringBuilder builder, int indentLevel, boolean prettyPrint) {
+            builder.append(value).append("b");
+        }
     }
 
     record ShortTag(short value) implements NbtTag {
@@ -86,6 +129,11 @@ public interface NbtTag {
         @Override
         public Node render() {
             return defaultRender(String.valueOf(value), "nbt-short");
+        }
+
+        @Override
+        public void writeSnbt(StringBuilder builder, int indentLevel, boolean prettyPrint) {
+            builder.append(value).append("s");
         }
     }
 
@@ -108,6 +156,11 @@ public interface NbtTag {
         public Node render() {
             return defaultRender(String.valueOf(value), "nbt-int");
         }
+
+        @Override
+        public void writeSnbt(StringBuilder builder, int indentLevel, boolean prettyPrint) {
+            builder.append(value);
+        }
     }
 
     record LongTag(long value) implements NbtTag {
@@ -128,6 +181,11 @@ public interface NbtTag {
         @Override
         public Node render() {
             return defaultRender(String.valueOf(value), "nbt-long");
+        }
+
+        @Override
+        public void writeSnbt(StringBuilder builder, int indentLevel, boolean prettyPrint) {
+            builder.append(value).append("L");
         }
     }
 
@@ -150,6 +208,11 @@ public interface NbtTag {
         public Node render() {
             return defaultRender(String.valueOf(value), "nbt-float");
         }
+
+        @Override
+        public void writeSnbt(StringBuilder builder, int indentLevel, boolean prettyPrint) {
+            builder.append(value).append("f");
+        }
     }
 
     record DoubleTag(double value) implements NbtTag {
@@ -170,6 +233,11 @@ public interface NbtTag {
         @Override
         public Node render() {
             return defaultRender(String.valueOf(value), "nbt-double");
+        }
+
+        @Override
+        public void writeSnbt(StringBuilder builder, int indentLevel, boolean prettyPrint) {
+            builder.append(value).append("d");
         }
     }
 
@@ -218,6 +286,27 @@ public interface NbtTag {
 
             return children;
         }
+
+        @Override
+        public void writeSnbt(StringBuilder builder, int indentLevel, boolean prettyPrint) {
+            builder.append("[B;");
+            if (prettyPrint && value.length > 0) {
+                builder.append(" ");
+            }
+
+            for (int index = 0; index < value.length; index++) {
+                if (index > 0) {
+                    builder.append(",");
+                    if (prettyPrint) {
+                        builder.append(" ");
+                    }
+                }
+
+                builder.append(value[index]).append("b");
+            }
+
+            builder.append("]");
+        }
     }
 
     record StringTag(String value) implements NbtTag {
@@ -239,6 +328,11 @@ public interface NbtTag {
         public Node render() {
             return defaultRender(value, "nbt-string");
         }
+
+        @Override
+        public void writeSnbt(StringBuilder builder, int indentLevel, boolean prettyPrint) {
+            writeSnbtString(builder, value);
+        }
     }
 
     record ListTag(byte tagId, List<NbtTag> entries) implements NbtTag {
@@ -251,7 +345,7 @@ public interface NbtTag {
                     throw new NbtParseException("Unknown list element type: " + tagId);
 
                 int length = reader.readLength(1);
-                if(tagId == NbtTagType.END.getId() && length > 0)
+                if (tagId == NbtTagType.END.getId() && length > 0)
                     throw new NbtParseException("List of end tags must be empty, but length is: " + length);
 
                 List<NbtTag> entries = new ArrayList<>(length);
@@ -301,6 +395,35 @@ public interface NbtTag {
             }
 
             return children;
+        }
+
+        @Override
+        public void writeSnbt(StringBuilder builder, int indentLevel, boolean prettyPrint) {
+            builder.append("[");
+            if (prettyPrint && !entries.isEmpty()) {
+                builder.append("\n");
+            }
+
+            for (int index = 0; index < entries.size(); index++) {
+                if (index > 0) {
+                    builder.append(",");
+                    if (prettyPrint) {
+                        builder.append("\n");
+                    }
+                }
+
+                if (prettyPrint) {
+                    builder.repeat(" ", indentLevel + 2);
+                }
+
+                entries.get(index).writeSnbt(builder, indentLevel + 2, prettyPrint);
+            }
+
+            if (prettyPrint && !entries.isEmpty()) {
+                builder.append("\n").repeat(" ", indentLevel);
+            }
+
+            builder.append("]");
         }
     }
 
@@ -363,6 +486,39 @@ public interface NbtTag {
         public Map<String, NbtTag> children() {
             return entries;
         }
+
+        @Override
+        public void writeSnbt(StringBuilder builder, int indentLevel, boolean prettyPrint) {
+            builder.append("{");
+            if (prettyPrint && !entries.isEmpty()) {
+                builder.append("\n");
+            }
+
+            int index = 0;
+            for (Map.Entry<String, NbtTag> entry : entries.entrySet()) {
+                if (index > 0) {
+                    builder.append(",");
+                    if (prettyPrint) {
+                        builder.append("\n");
+                    }
+                }
+
+                if (prettyPrint) {
+                    builder.repeat(" ", indentLevel + 2);
+                }
+
+                writeSnbtKey(builder, entry.getKey());
+                builder.append(prettyPrint ? ": " : ":");
+                entry.getValue().writeSnbt(builder, indentLevel + 2, prettyPrint);
+                index++;
+            }
+
+            if (prettyPrint && !entries.isEmpty()) {
+                builder.append("\n").repeat(" ", indentLevel);
+            }
+
+            builder.append("}");
+        }
     }
 
     record IntArrayTag(int[] value) implements NbtTag {
@@ -410,6 +566,27 @@ public interface NbtTag {
 
             return children;
         }
+
+        @Override
+        public void writeSnbt(StringBuilder builder, int indentLevel, boolean prettyPrint) {
+            builder.append("[I;");
+            if (prettyPrint && value.length > 0) {
+                builder.append(" ");
+            }
+
+            for (int index = 0; index < value.length; index++) {
+                if (index > 0) {
+                    builder.append(",");
+                    if (prettyPrint) {
+                        builder.append(" ");
+                    }
+                }
+
+                builder.append(value[index]);
+            }
+
+            builder.append("]");
+        }
     }
 
     record LongArrayTag(long[] value) implements NbtTag {
@@ -456,6 +633,27 @@ public interface NbtTag {
             }
 
             return children;
+        }
+
+        @Override
+        public void writeSnbt(StringBuilder builder, int indentLevel, boolean prettyPrint) {
+            builder.append("[L;");
+            if (prettyPrint && value.length > 0) {
+                builder.append(" ");
+            }
+
+            for (int index = 0; index < value.length; index++) {
+                if (index > 0) {
+                    builder.append(",");
+                    if (prettyPrint) {
+                        builder.append(" ");
+                    }
+                }
+
+                builder.append(value[index]).append("L");
+            }
+
+            builder.append("]");
         }
     }
 }

@@ -4,18 +4,24 @@ import dev.railroadide.railroad.localization.L18n;
 import dev.railroadide.railroad.minecraft.nbt.NbtParseException;
 import dev.railroadide.railroad.minecraft.nbt.NbtTag;
 import dev.railroadide.railroad.ui.localized.LocalizedLabel;
+import dev.railroadide.railroad.ui.localized.LocalizedMenuItem;
 import dev.railroadide.railroad.utility.javafx.JavaFXUtils;
 import javafx.application.Platform;
 import javafx.collections.ObservableList;
 import javafx.css.PseudoClass;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
+import javafx.scene.control.ContextMenu;
 import javafx.scene.control.Label;
 import javafx.scene.control.TreeCell;
 import javafx.scene.control.TreeItem;
 import javafx.scene.control.TreeView;
 import javafx.scene.image.ImageView;
+import javafx.scene.input.Clipboard;
+import javafx.scene.input.ClipboardContent;
 import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyCodeCombination;
+import javafx.scene.input.KeyCombination;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.input.MouseButton;
 import javafx.scene.layout.BorderPane;
@@ -33,6 +39,7 @@ import java.util.*;
  */
 public class NbtViewerPane extends BorderPane implements NbtContentHost.Listener {
     private static final int PAGE_SIZE = 100;
+    private static final KeyCombination COPY = new KeyCodeCombination(KeyCode.C, KeyCombination.SHORTCUT_DOWN);
 
     private final TreeView<NbtNode> treeView = new TreeView<>();
     private Runnable reloadAction = () -> {
@@ -50,10 +57,53 @@ public class NbtViewerPane extends BorderPane implements NbtContentHost.Listener
                 && treeView.getSelectionModel().getSelectedItem() instanceof ShowMoreItem more) {
                 showMore(treeView, more);
                 event.consume();
+            } else if (COPY.match(event) && selectedTag() != null) {
+                copySelected(false);
+                event.consume();
             }
         });
 
+        treeView.setContextMenu(createContextMenu());
+
         showMessage(new LocalizedLabel("railroad.nbt.viewer.empty"));
+    }
+
+    /**
+     * Copies the selected tag to the clipboard as SNBT. The show-more row and an empty selection copy nothing.
+     *
+     * @param prettyPrint whether to spread compounds and lists over indented lines
+     */
+    public void copySelected(boolean prettyPrint) {
+        NbtTag tag = selectedTag();
+        if (tag == null)
+            return;
+
+        var snbt = new StringBuilder();
+        tag.writeSnbt(snbt, 0, prettyPrint);
+        var content = new ClipboardContent();
+        content.putString(snbt.toString());
+        Clipboard.getSystemClipboard().setContent(content);
+    }
+
+    private ContextMenu createContextMenu() {
+        var copy = new LocalizedMenuItem("railroad.nbt.viewer.copy_snbt");
+        copy.setOnAction(_ -> copySelected(false));
+        var copyFormatted = new LocalizedMenuItem("railroad.nbt.viewer.copy_snbt_formatted");
+        copyFormatted.setOnAction(_ -> copySelected(true));
+
+        var menu = new ContextMenu(copy, copyFormatted);
+        menu.setOnShowing(_ -> {
+            boolean nothingSelected = selectedTag() == null;
+            copy.setDisable(nothingSelected);
+            copyFormatted.setDisable(nothingSelected);
+        });
+
+        return menu;
+    }
+
+    private @Nullable NbtTag selectedTag() {
+        TreeItem<NbtNode> selected = treeView.getSelectionModel().getSelectedItem();
+        return selected == null || selected instanceof ShowMoreItem ? null : selected.getValue().tag();
     }
 
     /**
@@ -278,6 +328,7 @@ public class NbtViewerPane extends BorderPane implements NbtContentHost.Listener
             return first < shown ? super.getChildren().get(first) : null;
         }
 
+        @SuppressWarnings("MathClampMigration")
         private void showAtLeast(int count) {
             built = true;
             List<Map.Entry<String, NbtTag>> entries = childTags();

@@ -38,6 +38,18 @@ public final class SnbtParser {
         return tag;
     }
 
+    /**
+     * Returns whether a bare token is read as a number, whether or not the value fits its type.
+     *
+     * @param token an unquoted SNBT token
+     * @return true if the token has the form of a byte, short, int, long, float or double
+     */
+    public static boolean isNumber(String token) {
+        return BYTE.matcher(token).matches() || SHORT.matcher(token).matches() || INT.matcher(token).matches()
+            || LONG.matcher(token).matches() || FLOAT.matcher(token).matches() || DOUBLE.matcher(token).matches()
+            || DOUBLE_WITHOUT_SUFFIX.matcher(token).matches();
+    }
+
     private NbtTag readValue() {
         skipWhitespace();
         return switch (peek()) {
@@ -220,12 +232,13 @@ public final class SnbtParser {
             throw error("Expected a value but found " + describeCurrent(), start);
 
         NbtTag number = readNumber(token, start);
-        if(number != null)
+        if (number != null)
             return number;
 
-        if(token.equalsIgnoreCase("true"))
+        if (token.equalsIgnoreCase("true"))
             return new NbtTag.ByteTag((byte) 1);
-        if(token.equalsIgnoreCase("false"))
+
+        if (token.equalsIgnoreCase("false"))
             return new NbtTag.ByteTag((byte) 0);
 
         return new NbtTag.StringTag(token);
@@ -233,25 +246,29 @@ public final class SnbtParser {
 
     private NbtTag readNumber(String token, int start) {
         try {
-            if(BYTE.matcher(token).matches())
+            if (BYTE.matcher(token).matches())
                 return new NbtTag.ByteTag(Byte.parseByte(token.substring(0, token.length() - 1)));
-            if(SHORT.matcher(token).matches())
+
+            if (SHORT.matcher(token).matches())
                 return new NbtTag.ShortTag(Short.parseShort(token.substring(0, token.length() - 1)));
-            if(INT.matcher(token).matches())
+
+            if (INT.matcher(token).matches())
                 return new NbtTag.IntTag(Integer.parseInt(token));
-            if(LONG.matcher(token).matches())
+
+            if (LONG.matcher(token).matches())
                 return new NbtTag.LongTag(Long.parseLong(token.substring(0, token.length() - 1)));
-            if(FLOAT.matcher(token).matches()) {
+
+            if (FLOAT.matcher(token).matches()) {
                 float value = Float.parseFloat(token);
-                if(Float.isInfinite(value))
+                if (Float.isInfinite(value))
                     throw error("Float value is out of range: " + token, start);
 
                 return new NbtTag.FloatTag(value);
             }
 
-            if(DOUBLE.matcher(token).matches() || DOUBLE_WITHOUT_SUFFIX.matcher(token).matches()) {
+            if (DOUBLE.matcher(token).matches() || DOUBLE_WITHOUT_SUFFIX.matcher(token).matches()) {
                 double value = Double.parseDouble(token);
-                if(Double.isInfinite(value))
+                if (Double.isInfinite(value))
                     throw error("Double value is out of range: " + token, start);
 
                 return new NbtTag.DoubleTag(value);
@@ -272,11 +289,17 @@ public final class SnbtParser {
         return text.substring(start, position);
     }
 
-    private boolean isBareCharacter(char c) {
+    /**
+     * Returns whether a character may appear in an unquoted SNBT key or value.
+     *
+     * @param c the character to check
+     * @return true for ASCII letters, digits and {@code _ - . +}
+     */
+    public static boolean isBareCharacter(char c) {
         return c >= '0' && c <= '9' ||
-               c >= 'A' && c <= 'Z' ||
-               c >= 'a' && c <= 'z' ||
-               c == '_' || c == '-' || c == '.' || c == '+';
+            c >= 'A' && c <= 'Z' ||
+            c >= 'a' && c <= 'z' ||
+            c == '_' || c == '-' || c == '.' || c == '+';
     }
 
     private static byte typeId(NbtTag tag) {
@@ -302,6 +325,7 @@ public final class SnbtParser {
             depth--;
         } else
             throw error("Cannot exit nested structure when not in a nested structure", position);
+
     }
 
     private void skipWhitespace() {
@@ -336,7 +360,7 @@ public final class SnbtParser {
         return position >= text.length();
     }
 
-    private NbtParseException error(String message, int offset) {
+    private SnbtParseException error(String message, int offset) {
         int line = 1;
         int column = 1;
         for (int index = 0; index < offset && index < text.length(); index++) {
@@ -348,7 +372,7 @@ public final class SnbtParser {
             }
         }
 
-        return new NbtParseException(message + " at line " + line + ", column " + column);
+        return new SnbtParseException(message, Math.min(offset, text.length()), line, column);
     }
 
     private static Pattern integer(String suffix) {

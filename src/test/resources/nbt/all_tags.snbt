@@ -1,0 +1,123 @@
+{
+    byteMax: 127b,
+    byteMin: -128b,
+    shortMax: 32767s,
+    shortMin: -32768s,
+    intMax: 2147483647,
+    intMin: -2147483648,
+    longMax: 9223372036854775807L,
+    longMin: -9223372036854775808L,
+    float: 0.4982314705848694f,
+    double: 0.4931287132182315d,
+    negativeZero: -0.0d,
+    string: "HELLO WORLD THIS IS A TEST STRING ÅÄÖ!",
+    emptyString: "",
+    modifiedUtf8: "null:\u0000 euro:€ emoji:😀",
+    "": "this tag has an empty name",
+    "key with spaces": "quoted key",
+    "ключ": "non-ASCII key",
+    byteArray: [B; 0b, 62b, 34b, 16b, 8b, 10b, 22b, 44b, 76b, 18b, 70b, 32b, 4b, 86b, 78b, 80b, 92b, 14b, 46b, 88b, 40b, 2b, 74b, 56b, 48b, 50b, 62b, 84b, 16b, 58b, 10b, 72b, 44b, 26b, 18b, 20b, 32b, 54b, 86b, 28b, 80b, 42b, 14b, 96b, 88b, 90b, 2b, 24b, 56b, 98b, 50b, 12b, 84b, 66b, 58b, 60b, 72b, 94b, 26b, 68b, 20b, 82b, 54b, 36b, 28b, 30b, 42b, 64b, 96b, 38b, 90b, 52b, 24b, 6b, 98b, 0b, 12b, 34b, 66b, 8b, 60b, 22b, 94b, 76b, 68b, 70b, 82b, 4b, 36b, 78b, 30b, 92b, 64b, 46b, 38b, 40b, 52b, 74b, 6b, 48b, 0b, 62b, 34b, 16b, 8b, 10b, 22b, 44b, 76b, 18b, 70b, 32b, 4b, 86b, 78b, 80b, 92b, 14b, 46b, 88b, 40b, 2b, 74b, 56b, 48b, 50b, 62b, 84b, 16b, 58b, 10b, 72b, 44b, 26b, 18b, 20b, 32b, 54b, 86b, 28b, 80b, 42b, 14b, 96b, 88b, 90b, 2b, 24b, 56b, 98b, 50b, 12b, 84b, 66b, 58b, 60b, 72b, 94b, 26b, 68b, 20b, 82b, 54b, 36b, 28b, 30b, 42b, 64b, 96b, 38b, 90b, 52b, 24b, 6b, 98b, 0b, 12b, 34b, 66b, 8b, 60b, 22b, 94b, 76b, 68b, 70b, 82b, 4b, 36b, 78b, 30b, 92b, 64b, 46b, 38b, 40b, 52b, 74b, 6b, 48b, 0b, 62b, 34b, 16b, 8b, 10b, 22b, 44b, 76b, 18b, 70b, 32b, 4b, 86b, 78b, 80b, 92b, 14b, 46b, 88b, 40b, 2b, 74b, 56b, 48b, 50b, 62b, 84b, 16b, 58b, 10b, 72b, 44b, 26b, 18b, 20b, 32b, 54b, 86b, 28b, 80b, 42b, 14b, 96b, 88b, 90b, 2b, 24b, 56b, 98b, 50b, 12b, 84b, 66b, 58b, 60b, 72b, 94b, 26b, 68b, 20b, 82b, 54b, 36b, 28b, 30b, 42b, 64b, 96b, 38b, 90b, 52b, 24b, 6b, 98b, 0b, 12b, 34b, 66b, 8b, 60b, 22b, 94b, 76b, 68b, 70b, 82b, 4b, 36b, 78b, 30b, 92b, 64b, 46b, 38b, 40b, 52b, 74b, 6b, 48b, 0b, 62b, 34b, 16b, 8b, 10b, 22b, 44b, 76b, 18b, 70b, 32b, 4b, 86b, 78b, 80b, 92b, 14b, 46b, 88b, 40b, 2b, 74b, 56b, 48b, 50b, 62b, 84b, 16b, 58b, 10b, 72b, 44b, 26b, 18b, 20b, 32b, 54b, 86b, 28b, 80b, 42b, 14b, 96b, 88b, 90b, 2b, 24b, 56b, 98b, 50b, 12b, 84b, 66b, 58b, 60b, 72b, 94b, 26b, 68b, 20b, 82b, 54b, 36b, 28b, 30b, 42b, 64b, 96b, 38b, 90b, 52b, 24b, 6b, 98b, 0b, 12b, 34b, 66b, 8b, 60b, 22b, 94b, 76b, 68b, 70b, 82b, 4b, 36b, 78b, 30b, 92b, 64b, 46b, 38b, 40b, 52b, 74b, 6b, 48b, 0b, 62b, 34b, 16b, 8b, 10b, 22b, 44b, 76b, 18b, 70b, 32b, 4b, 86b, 78b, 80b, 92b, 14b, 46b, 88b, 40b, 2b, 74b, 56b, 48b, 50b, 62b, 84b, 16b, 58b, 10b, 72b, 44b, 26b, 18b, 20b, 32b, 54b, 86b, 28b, 80b, 42b, 14b, 96b, 88b, 90b, 2b, 24b, 56b, 98b, 50b, 12b, 84b, 66b, 58b, 60b, 72b, 94b, 26b, 68b, 20b, 82b, 54b, 36b, 28b, 30b, 42b, 64b, 96b, 38b, 90b, 52b, 24b, 6b, 98b, 0b, 12b, 34b, 66b, 8b, 60b, 22b, 94b, 76b, 68b, 70b, 82b, 4b, 36b, 78b, 30b, 92b, 64b, 46b, 38b, 40b, 52b, 74b, 6b, 48b, 0b, 62b, 34b, 16b, 8b, 10b, 22b, 44b, 76b, 18b, 70b, 32b, 4b, 86b, 78b, 80b, 92b, 14b, 46b, 88b, 40b, 2b, 74b, 56b, 48b, 50b, 62b, 84b, 16b, 58b, 10b, 72b, 44b, 26b, 18b, 20b, 32b, 54b, 86b, 28b, 80b, 42b, 14b, 96b, 88b, 90b, 2b, 24b, 56b, 98b, 50b, 12b, 84b, 66b, 58b, 60b, 72b, 94b, 26b, 68b, 20b, 82b, 54b, 36b, 28b, 30b, 42b, 64b, 96b, 38b, 90b, 52b, 24b, 6b, 98b, 0b, 12b, 34b, 66b, 8b, 60b, 22b, 94b, 76b, 68b, 70b, 82b, 4b, 36b, 78b, 30b, 92b, 64b, 46b, 38b, 40b, 52b, 74b, 6b, 48b, 0b, 62b, 34b, 16b, 8b, 10b, 22b, 44b, 76b, 18b, 70b, 32b, 4b, 86b, 78b, 80b, 92b, 14b, 46b, 88b, 40b, 2b, 74b, 56b, 48b, 50b, 62b, 84b, 16b, 58b, 10b, 72b, 44b, 26b, 18b, 20b, 32b, 54b, 86b, 28b, 80b, 42b, 14b, 96b, 88b, 90b, 2b, 24b, 56b, 98b, 50b, 12b, 84b, 66b, 58b, 60b, 72b, 94b, 26b, 68b, 20b, 82b, 54b, 36b, 28b, 30b, 42b, 64b, 96b, 38b, 90b, 52b, 24b, 6b, 98b, 0b, 12b, 34b, 66b, 8b, 60b, 22b, 94b, 76b, 68b, 70b, 82b, 4b, 36b, 78b, 30b, 92b, 64b, 46b, 38b, 40b, 52b, 74b, 6b, 48b, 0b, 62b, 34b, 16b, 8b, 10b, 22b, 44b, 76b, 18b, 70b, 32b, 4b, 86b, 78b, 80b, 92b, 14b, 46b, 88b, 40b, 2b, 74b, 56b, 48b, 50b, 62b, 84b, 16b, 58b, 10b, 72b, 44b, 26b, 18b, 20b, 32b, 54b, 86b, 28b, 80b, 42b, 14b, 96b, 88b, 90b, 2b, 24b, 56b, 98b, 50b, 12b, 84b, 66b, 58b, 60b, 72b, 94b, 26b, 68b, 20b, 82b, 54b, 36b, 28b, 30b, 42b, 64b, 96b, 38b, 90b, 52b, 24b, 6b, 98b, 0b, 12b, 34b, 66b, 8b, 60b, 22b, 94b, 76b, 68b, 70b, 82b, 4b, 36b, 78b, 30b, 92b, 64b, 46b, 38b, 40b, 52b, 74b, 6b, 48b, 0b, 62b, 34b, 16b, 8b, 10b, 22b, 44b, 76b, 18b, 70b, 32b, 4b, 86b, 78b, 80b, 92b, 14b, 46b, 88b, 40b, 2b, 74b, 56b, 48b, 50b, 62b, 84b, 16b, 58b, 10b, 72b, 44b, 26b, 18b, 20b, 32b, 54b, 86b, 28b, 80b, 42b, 14b, 96b, 88b, 90b, 2b, 24b, 56b, 98b, 50b, 12b, 84b, 66b, 58b, 60b, 72b, 94b, 26b, 68b, 20b, 82b, 54b, 36b, 28b, 30b, 42b, 64b, 96b, 38b, 90b, 52b, 24b, 6b, 98b, 0b, 12b, 34b, 66b, 8b, 60b, 22b, 94b, 76b, 68b, 70b, 82b, 4b, 36b, 78b, 30b, 92b, 64b, 46b, 38b, 40b, 52b, 74b, 6b, 48b, 0b, 62b, 34b, 16b, 8b, 10b, 22b, 44b, 76b, 18b, 70b, 32b, 4b, 86b, 78b, 80b, 92b, 14b, 46b, 88b, 40b, 2b, 74b, 56b, 48b, 50b, 62b, 84b, 16b, 58b, 10b, 72b, 44b, 26b, 18b, 20b, 32b, 54b, 86b, 28b, 80b, 42b, 14b, 96b, 88b, 90b, 2b, 24b, 56b, 98b, 50b, 12b, 84b, 66b, 58b, 60b, 72b, 94b, 26b, 68b, 20b, 82b, 54b, 36b, 28b, 30b, 42b, 64b, 96b, 38b, 90b, 52b, 24b, 6b, 98b, 0b, 12b, 34b, 66b, 8b, 60b, 22b, 94b, 76b, 68b, 70b, 82b, 4b, 36b, 78b, 30b, 92b, 64b, 46b, 38b, 40b, 52b, 74b, 6b, 48b],
+    emptyByteArray: [B; ],
+    intArray: [I; 0, 1, -1, 2147483647, -2147483648],
+    longArray: [L; 0L, 1L, -1L, 9223372036854775807L, -9223372036854775808L],
+    listOfLongs: [11L, 12L, 13L, 14L, 15L],
+    listOfStrings: ["a", "b", ""],
+    listOfLists: [
+        [1, 2],
+        [],
+        ["x"]
+    ],
+    listOfCompounds: [
+        {
+            name: "Compound tag #0",
+            created-on: 1264099775885L
+        },
+        {
+            name: "Compound tag #1",
+            created-on: 1264099775885L
+        },
+        {}
+    ],
+    listOfByteArrays: [[B; 1b, 2b, 3b], [B; ]],
+    emptyListOfEnd: [],
+    emptyListOfByte: [],
+    emptyListOfCompound: [],
+    emptyCompound: {},
+    "nested compound test": {
+        egg: {
+            name: "Eggbert",
+            value: 0.5f
+        },
+        ham: {
+            name: "Hampus",
+            value: 0.75f
+        }
+    },
+    deep: {
+        next: {
+            next: {
+                next: {
+                    next: {
+                        next: {
+                            next: {
+                                next: {
+                                    next: {
+                                        next: {
+                                            next: {
+                                                next: {
+                                                    next: {
+                                                        next: {
+                                                            next: {
+                                                                next: {
+                                                                    next: {
+                                                                        next: {
+                                                                            next: {
+                                                                                next: {
+                                                                                    next: {
+                                                                                        next: {
+                                                                                            next: {
+                                                                                                next: {
+                                                                                                    next: {
+                                                                                                        next: {
+                                                                                                            next: {
+                                                                                                                next: {
+                                                                                                                    next: {
+                                                                                                                        next: {
+                                                                                                                            next: {
+                                                                                                                                next: {
+                                                                                                                                    next: {
+                                                                                                                                        bottom: "reached"
+                                                                                                                                    }
+                                                                                                                                }
+                                                                                                                            }
+                                                                                                                        }
+                                                                                                                    }
+                                                                                                                }
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
