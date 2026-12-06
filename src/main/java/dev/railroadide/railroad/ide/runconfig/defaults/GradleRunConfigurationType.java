@@ -88,6 +88,10 @@ public class GradleRunConfigurationType extends RunConfigurationType<GradleRunCo
 
     /**
      * Reruns failed test methods in their original Gradle tasks and launch environment.
+     *
+     * @param project project in which to launch the rerun
+     * @param previous finished session containing the failed test selectors
+     * @return a future that completes when the rerun finishes or fails if it cannot run
      */
     public CompletableFuture<Void> rerunFailed(Project project, RunSession previous) {
         RunConfiguration<?> configuration = previous.configuration();

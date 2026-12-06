@@ -4,10 +4,18 @@ import dev.railroadide.railroad.settings.Settings;
 
 import java.io.DataInputStream;
 
+/**
+ * Reads binary NBT from a {@link DataInputStream} and enforces the configured nesting limit.
+ */
 public class DataInputStreamNbtReader implements NbtReader {
     private final DataInputStream inputStream;
     private int depth;
 
+    /**
+     * Starts reading at the stream's current position.
+     *
+     * @param inputStream stream containing the binary NBT payload
+     */
     public DataInputStreamNbtReader(DataInputStream inputStream) {
         this.inputStream = inputStream;
     }
@@ -142,6 +150,7 @@ public class DataInputStreamNbtReader implements NbtReader {
             depth--;
         } else
             throw new NbtParseException("Cannot exit nested structure when not in a nested structure");
+
     }
 
     @Override

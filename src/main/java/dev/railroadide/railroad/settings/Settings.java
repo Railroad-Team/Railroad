@@ -537,6 +537,9 @@ public final class Settings {
             .defaultValue(CaretPositionFormat.COLON)
             .build());
 
+    /**
+     * Maximum nesting depth accepted when parsing binary NBT or SNBT.
+     */
     public static final Setting<Integer> NBT_MAX_DEPTH = registerSetting(
         Setting.builder(Integer.class, "railroad:nbt_max_depth")
             .treePath("minecraft")

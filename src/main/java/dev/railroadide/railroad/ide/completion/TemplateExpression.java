@@ -81,6 +81,9 @@ public sealed interface TemplateExpression {
         }
     }
 
+    /**
+     * Parses quoted literals and nested function calls for {@link TemplateExpression#parse(String)}.
+     */
     final class Parser {
         private final String source;
         private int offset;

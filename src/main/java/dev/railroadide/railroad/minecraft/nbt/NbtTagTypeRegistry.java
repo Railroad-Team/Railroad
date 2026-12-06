@@ -6,13 +6,22 @@ import org.jetbrains.annotations.ApiStatus;
 
 import java.util.function.Function;
 
+/**
+ * Registry of tag definitions used to decode binary payloads by type ID and identify tags by Java class.
+ */
 public final class NbtTagTypeRegistry {
-    private static final Registry<NbtTagTypeDefinition<?>> REGISTRY =
-        new BasicRegistry<>("railroad:nbt_tag_type_definition", NbtTagTypeDefinition.class);
+    private static final Registry<NbtTagTypeDefinition<?>> REGISTRY = new BasicRegistry<>(
+        "railroad:nbt_tag_type_definition", NbtTagTypeDefinition.class);
 
     private NbtTagTypeRegistry() {
     }
 
+    /**
+     * Looks up the definition for a type ID read from binary NBT.
+     *
+     * @param id binary tag type ID
+     * @return the matching definition, or {@code null} if the ID is unregistered
+     */
     public static NbtTagTypeDefinition<?> findByByteId(byte id) {
         for (NbtTagTypeDefinition<?> definition : REGISTRY.values()) {
             if (definition.id() == id)
@@ -22,6 +31,13 @@ public final class NbtTagTypeRegistry {
         return null;
     }
 
+    /**
+     * Looks up a tag definition by its exact Java class.
+     *
+     * @param <T> tag type to find
+     * @param clazz class registered for the tag
+     * @return the matching definition, or {@code null} if the class is unregistered
+     */
     @SuppressWarnings("unchecked")
     public static <T extends NbtTag> NbtTagTypeDefinition<T> findByClass(Class<T> clazz) {
         for (NbtTagTypeDefinition<?> definition : REGISTRY.values()) {
@@ -32,6 +48,12 @@ public final class NbtTagTypeRegistry {
         return null;
     }
 
+    /**
+     * Looks up the registered definition with the built-in type's binary ID.
+     *
+     * @param type built-in tag type
+     * @return the matching definition, or {@code null} if the ID is unregistered
+     */
     @ApiStatus.Internal
     public static NbtTagTypeDefinition<?> findByType(NbtTagType type) {
         for (NbtTagTypeDefinition<?> definition : REGISTRY.values()) {
@@ -42,22 +64,62 @@ public final class NbtTagTypeRegistry {
         return null;
     }
 
-    public static <T extends NbtTag> void register(String identifier, byte id, Class<? extends T> clazz, Function<NbtReader, T> readerFunction) {
+    /**
+     * Registers a tag marked for display, using its simple class name as its display name.
+     *
+     * @param <T> tag type produced by the reader
+     * @param identifier unique registry key
+     * @param id type ID encoded in binary NBT
+     * @param clazz Java class representing the tag
+     * @param readerFunction decodes a tag from a reader positioned at the start of its payload
+     * @throws IllegalArgumentException if the identifier is blank or the identifier or binary ID is already registered
+     */
+    public static <T extends NbtTag> void register(
+        String identifier,
+        byte id,
+        Class<? extends T> clazz,
+        Function<NbtReader, T> readerFunction
+    ) {
         String name = clazz.getSimpleName();
         var definition = new NbtTagTypeDefinition<>(id, clazz, name, readerFunction);
         register(identifier, definition);
     }
 
-    public static <T extends NbtTag> void register(String identifier, byte id, Class<? extends T> clazz, Function<NbtReader, T> readerFunction, boolean displayed) {
+    /**
+     * Registers a tag with the given display setting and its simple class name as its display name.
+     *
+     * @param <T> tag type produced by the reader
+     * @param identifier unique registry key
+     * @param id type ID encoded in binary NBT
+     * @param clazz Java class representing the tag
+     * @param readerFunction decodes a tag from a reader positioned at the start of its payload
+     * @param displayed whether this tag type is marked for display
+     * @throws IllegalArgumentException if the identifier is blank or the identifier or binary ID is already registered
+     */
+    public static <T extends NbtTag> void register(
+        String identifier,
+        byte id,
+        Class<? extends T> clazz,
+        Function<NbtReader, T> readerFunction,
+        boolean displayed
+    ) {
         String name = clazz.getSimpleName();
         var definition = new NbtTagTypeDefinition<>(id, clazz, name, readerFunction, displayed);
         register(identifier, definition);
     }
 
+    /**
+     * Registers a tag definition under a unique key and reserves its binary type ID.
+     *
+     * @param identifier unique registry key
+     * @param definition tag definition to register
+     * @throws IllegalArgumentException if the identifier is blank or the identifier or binary ID is already registered
+     */
     public static void register(String identifier, NbtTagTypeDefinition<?> definition) {
         NbtTagTypeDefinition<?> existing = findByByteId(definition.id());
         if (existing != null)
-            throw new IllegalArgumentException("NBT tag type with ID " + definition.id() + " is already registered: " + existing);
+            throw new IllegalArgumentException(
+                "NBT tag type with ID " + definition.id() + " is already registered: " + existing);
 
         REGISTRY.register(identifier, definition);
     }

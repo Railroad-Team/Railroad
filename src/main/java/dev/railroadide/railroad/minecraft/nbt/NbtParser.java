@@ -8,10 +8,20 @@ import java.util.Map;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.InflaterInputStream;
 
+/**
+ * Parses named binary NBT root compounds from uncompressed, gzip, or zlib data.
+ */
 public final class NbtParser {
     private NbtParser() {
     }
 
+    /**
+     * Decodes a binary NBT document, detecting compression from its header.
+     *
+     * @param data encoded document bytes
+     * @return a compound mapping the root name to the decoded root compound
+     * @throws NbtParseException if decompression fails or the named root compound cannot be decoded
+     */
     public static NbtTag parse(byte[] data) throws NbtParseException {
         var byteStream = new ByteArrayInputStream(data);
         if (FileUtils.isGzipFile(byteStream)) {
@@ -38,15 +48,14 @@ public final class NbtParser {
             if (rootType != NbtTagType.COMPOUND.getId())
                 throw new NbtParseException("Root tag must be a compound tag, but found: " + rootType);
 
-            NbtTagTypeDefinition<NbtTag.CompoundTag> compoundDefinition =
-                NbtTagTypeRegistry.findByClass(NbtTag.CompoundTag.class);
+            NbtTagTypeDefinition<NbtTag.CompoundTag> compoundDefinition = NbtTagTypeRegistry
+                .findByClass(NbtTag.CompoundTag.class);
             if (compoundDefinition == null)
                 throw new NbtParseException("Compound tag type definition not found");
 
             String rootName = reader.readString();
             return new NbtTag.CompoundTag(
-                Map.of(rootName, compoundDefinition.readerFunction().apply(reader))
-            );
+                Map.of(rootName, compoundDefinition.readerFunction().apply(reader)));
         } catch (Exception exception) {
             throw new NbtParseException("Failed to parse NBT data", exception);
         }

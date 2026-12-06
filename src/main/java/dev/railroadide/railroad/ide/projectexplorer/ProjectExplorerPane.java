@@ -402,6 +402,9 @@ public class ProjectExplorerPane extends RRVBox implements WatchTask.FileChangeL
 
     /**
      * Returns whether the project's workspace history contains an edit to undo or redo from the explorer.
+     *
+     * @param redo true to redo the next edit, false to undo the last edit
+     * @return true if the requested history step is available for the current project
      */
     public boolean canStepWorkspaceHistory(boolean redo) {
         return workspaceEdits().map(service -> redo ? service.canRedo() : service.canUndo()).orElse(false);
@@ -409,6 +412,8 @@ public class ProjectExplorerPane extends RRVBox implements WatchTask.FileChangeL
 
     /**
      * Applies one project undo or redo and displays any conflict in the explorer.
+     *
+     * @param redo true to redo the next edit, false to undo the last edit
      */
     public void stepWorkspaceHistory(boolean redo) {
         workspaceEdits().ifPresent(service -> {

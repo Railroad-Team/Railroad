@@ -380,7 +380,7 @@ public class TextEditorPaneSnapshotTest {
         onFxThread(() -> {
             var editor = new TextEditorPane(DocumentId.create(), file, "plaintext");
             var service = new BreakpointService();
-            BreakpointGutterBinding binding = new BreakpointGutterBinding(editor.getGutter(), editor,
+            var binding = new BreakpointGutterBinding(editor.getGutter(), editor,
                 editor::getFilePath, service);
             try {
                 var store = new DefaultDocumentStore("granular-test",

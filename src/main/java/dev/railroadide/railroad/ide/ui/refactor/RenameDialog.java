@@ -119,6 +119,18 @@ public final class RenameDialog implements AutoCloseable {
                 providerLifetime, store, prepared, edits);
         }
 
+        /**
+         * Captures the prepared symbol and services used to preview and apply its rename.
+         *
+         * @param oldName symbol name before the rename
+         * @param kind symbol kind displayed in the dialog title
+         * @param compute computes a proposal from the request context and the proposed name
+         * @param providerLifetime cancellation token for the provider session
+         * @param store document store used to capture the workspace
+         * @param prepared document snapshot in which the rename was prepared
+         * @param edits supplier of the project's workspace edit service
+         * @throws NullPointerException if any argument is null
+         */
         public Request {
             Objects.requireNonNull(oldName, "oldName");
             Objects.requireNonNull(kind, "kind");

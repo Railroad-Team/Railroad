@@ -40,6 +40,11 @@ public record EditorJavaLaunch(int line, String className, @Nullable String test
     private static final Set<SyntaxKind> TYPE_BODIES = Set.of(CLASS_BODY, INTERFACE_BODY, ENUM_BODY, RECORD_BODY,
         ANNOTATION_TYPE_BODY);
 
+    /**
+     * Formats the launch target as a method call for display in the editor.
+     *
+     * @return the binary class name followed by the main or test method name and parentheses
+     */
     public String displayName() {
         return className + "." + (testMethod == null ? "main" : testMethod) + "()";
     }

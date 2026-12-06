@@ -9,6 +9,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 
+/**
+ * Parses the string representation of Named Binary Tag (SNBT) values.
+ */
 public final class SnbtParser {
     private static final Pattern BYTE = integer("b");
     private static final Pattern SHORT = integer("s");
@@ -22,12 +25,24 @@ public final class SnbtParser {
     private int position;
     private int depth;
 
+    /**
+     * Initializes a parser at the beginning of the supplied text.
+     *
+     * @param text SNBT source text
+     */
     public SnbtParser(String text) {
         this.text = text;
         this.position = 0;
         this.depth = 0;
     }
 
+    /**
+     * Parses one complete SNBT value, allowing surrounding whitespace.
+     *
+     * @param text SNBT source text
+     * @return the root tag represented by the text
+     * @throws NbtParseException if the input is malformed or exceeds the configured nesting limit
+     */
     public static NbtTag parse(String text) throws NbtParseException {
         var parser = new SnbtParser(text);
         NbtTag tag = parser.readValue();

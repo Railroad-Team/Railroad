@@ -13,15 +13,35 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * A Named Binary Tag value that can expose children, render in the NBT viewer, and write SNBT.
+ */
 public interface NbtTag {
+    /**
+     * Supplies the icon shown beside this tag in the NBT tree.
+     *
+     * @return the tag icon, or {@code null} if the tag has none
+     */
     default @Nullable Image icon() {
         return null;
     }
 
+    /**
+     * Builds the node used to show this tag's value in the NBT tree.
+     *
+     * @return the value node, or {@code null} if the tag has no custom rendering
+     */
     default @Nullable Node render() {
         return null;
     }
 
+    /**
+     * Appends the string representation of this tag to the destination.
+     *
+     * @param builder destination for the SNBT text
+     * @param indentLevel number of spaces at the current nesting level
+     * @param prettyPrint whether to include whitespace for readability
+     */
     default void writeSnbt(StringBuilder builder, int indentLevel, boolean prettyPrint) {
         builder.append(this);
     }
@@ -74,7 +94,15 @@ public interface NbtTag {
         builder.append('"');
     }
 
+    /**
+     * Marks the end of a binary compound and carries no payload.
+     */
     record EndTag() implements NbtTag {
+        /**
+         * Creates an end marker without consuming any payload bytes.
+         *
+         * @return an end tag
+         */
         public static EndTag readFromNbt() {
             return new EndTag();
         }
@@ -85,7 +113,18 @@ public interface NbtTag {
         }
     }
 
+    /**
+     * An NBT tag containing an 8-bit signed integer.
+     *
+     * @param value numeric payload
+     */
     record ByteTag(byte value) implements NbtTag {
+        /**
+         * Reads an 8-bit signed integer from the tag payload.
+         *
+         * @param reader positioned at the start of the payload
+         * @return the decoded byte tag
+         */
         public static ByteTag readFromNbt(NbtReader reader) {
             return new ByteTag(reader.readByte());
         }
@@ -111,7 +150,18 @@ public interface NbtTag {
         }
     }
 
+    /**
+     * An NBT tag containing a 16-bit signed integer.
+     *
+     * @param value numeric payload
+     */
     record ShortTag(short value) implements NbtTag {
+        /**
+         * Reads a 16-bit signed integer from the tag payload.
+         *
+         * @param reader positioned at the start of the payload
+         * @return the decoded short tag
+         */
         public static ShortTag readFromNbt(NbtReader reader) {
             return new ShortTag(reader.readShort());
         }
@@ -137,7 +187,18 @@ public interface NbtTag {
         }
     }
 
+    /**
+     * An NBT tag containing a 32-bit signed integer.
+     *
+     * @param value numeric payload
+     */
     record IntTag(int value) implements NbtTag {
+        /**
+         * Reads a 32-bit signed integer from the tag payload.
+         *
+         * @param reader positioned at the start of the payload
+         * @return the decoded int tag
+         */
         public static IntTag readFromNbt(NbtReader reader) {
             return new IntTag(reader.readInt());
         }
@@ -163,7 +224,18 @@ public interface NbtTag {
         }
     }
 
+    /**
+     * An NBT tag containing a 64-bit signed integer.
+     *
+     * @param value numeric payload
+     */
     record LongTag(long value) implements NbtTag {
+        /**
+         * Reads a 64-bit signed integer from the tag payload.
+         *
+         * @param reader positioned at the start of the payload
+         * @return the decoded long tag
+         */
         public static LongTag readFromNbt(NbtReader reader) {
             return new LongTag(reader.readLong());
         }
@@ -189,7 +261,18 @@ public interface NbtTag {
         }
     }
 
+    /**
+     * An NBT tag containing a single-precision floating-point number.
+     *
+     * @param value numeric payload
+     */
     record FloatTag(float value) implements NbtTag {
+        /**
+         * Reads a single-precision floating-point number from the tag payload.
+         *
+         * @param reader positioned at the start of the payload
+         * @return the decoded float tag
+         */
         public static FloatTag readFromNbt(NbtReader reader) {
             return new FloatTag(reader.readFloat());
         }
@@ -215,7 +298,18 @@ public interface NbtTag {
         }
     }
 
+    /**
+     * An NBT tag containing a double-precision floating-point number.
+     *
+     * @param value numeric payload
+     */
     record DoubleTag(double value) implements NbtTag {
+        /**
+         * Reads a double-precision floating-point number from the tag payload.
+         *
+         * @param reader positioned at the start of the payload
+         * @return the decoded double tag
+         */
         public static DoubleTag readFromNbt(NbtReader reader) {
             return new DoubleTag(reader.readDouble());
         }
@@ -241,7 +335,19 @@ public interface NbtTag {
         }
     }
 
+    /**
+     * An NBT array of signed bytes.
+     *
+     * @param value elements in encoded order
+     */
     record ByteArrayTag(byte[] value) implements NbtTag {
+        /**
+         * Reads a length-prefixed array of signed bytes.
+         *
+         * @param reader positioned at the element count
+         * @return the decoded byte array tag
+         * @throws NbtParseException if the length is invalid or the elements cannot be read
+         */
         public static ByteArrayTag readFromNbt(NbtReader reader) {
             int length = reader.readLength(Byte.BYTES);
             byte[] value = new byte[length];
@@ -309,7 +415,18 @@ public interface NbtTag {
         }
     }
 
+    /**
+     * An NBT tag containing a string.
+     *
+     * @param value decoded string contents
+     */
     record StringTag(String value) implements NbtTag {
+        /**
+         * Reads a length-prefixed modified UTF-8 string from the tag payload.
+         *
+         * @param reader positioned at the start of the payload
+         * @return the decoded string tag
+         */
         public static StringTag readFromNbt(NbtReader reader) {
             return new StringTag(reader.readString());
         }
@@ -335,7 +452,20 @@ public interface NbtTag {
         }
     }
 
+    /**
+     * An ordered list of unnamed tags sharing a single element type.
+     *
+     * @param tagId binary type ID shared by the elements
+     * @param entries list elements in encoded order
+     */
     record ListTag(byte tagId, List<NbtTag> entries) implements NbtTag {
+        /**
+         * Reads the shared element type, count, and payloads of an NBT list.
+         *
+         * @param reader positioned at the element type ID
+         * @return the decoded list with its declared element type
+         * @throws NbtParseException if the list header or an element is invalid, or the nesting limit is exceeded
+         */
         public static ListTag readFromNbt(NbtReader reader) {
             reader.enterNested();
             try {
@@ -427,7 +557,19 @@ public interface NbtTag {
         }
     }
 
+    /**
+     * A collection of named tags whose values may have different types.
+     *
+     * @param entries child tags keyed by name
+     */
     record CompoundTag(Map<String, NbtTag> entries) implements NbtTag {
+        /**
+         * Reads named child tags up to and including the compound's end marker.
+         *
+         * @param reader positioned at the first child type ID or the end marker
+         * @return the decoded compound with children in input order
+         * @throws NbtParseException if a name is repeated, an entry is invalid, or the nesting limit is exceeded
+         */
         public static CompoundTag readFromNbt(NbtReader reader) {
             reader.enterNested();
             try {
@@ -521,7 +663,19 @@ public interface NbtTag {
         }
     }
 
+    /**
+     * An NBT array of 32-bit signed integers.
+     *
+     * @param value elements in encoded order
+     */
     record IntArrayTag(int[] value) implements NbtTag {
+        /**
+         * Reads a length-prefixed array of 32-bit signed integers.
+         *
+         * @param reader positioned at the element count
+         * @return the decoded int array tag
+         * @throws NbtParseException if the length is invalid or the elements cannot be read
+         */
         public static IntArrayTag readFromNbt(NbtReader reader) {
             int length = reader.readLength(Integer.BYTES);
             int[] value = new int[length];
@@ -589,7 +743,19 @@ public interface NbtTag {
         }
     }
 
+    /**
+     * An NBT array of 64-bit signed integers.
+     *
+     * @param value elements in encoded order
+     */
     record LongArrayTag(long[] value) implements NbtTag {
+        /**
+         * Reads a length-prefixed array of 64-bit signed integers.
+         *
+         * @param reader positioned at the element count
+         * @return the decoded long array tag
+         * @throws NbtParseException if the length is invalid or the elements cannot be read
+         */
         public static LongArrayTag readFromNbt(NbtReader reader) {
             int length = reader.readLength(Long.BYTES);
             long[] value = new long[length];

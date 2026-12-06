@@ -12,9 +12,20 @@ import dev.railroadide.railroad.utility.FileUtils;
 
 import java.nio.file.Path;
 
+/**
+ * Opens binary NBT documents in the tree viewer, including gzip- and zlib-compressed files.
+ */
 public class NbtLanguageSupport extends BaseBinaryLanguageSupport {
+    /**
+     * Shared language support instance with the built-in NBT tag types registered.
+     */
     public static final NbtLanguageSupport INSTANCE = new NbtLanguageSupport();
 
+    /**
+     * Configures the binary NBT editor and registers the built-in tag readers.
+     *
+     * @throws IllegalArgumentException if a built-in tag identifier or binary ID is already registered
+     */
     public NbtLanguageSupport() {
         super("nbt", "NBT", "nbt", "dat");
         NbtTagType.registerDefaults();
@@ -24,7 +35,7 @@ public class NbtLanguageSupport extends BaseBinaryLanguageSupport {
     public LanguageMatcher matcher() {
         return LanguageMatcher.content(input -> {
             Path path = input.path();
-            if(FileUtils.isGzipFile(path) || FileUtils.isZlibFile(path))
+            if (FileUtils.isGzipFile(path) || FileUtils.isZlibFile(path))
                 return true;
 
             byte[] prefix = input.prefix();

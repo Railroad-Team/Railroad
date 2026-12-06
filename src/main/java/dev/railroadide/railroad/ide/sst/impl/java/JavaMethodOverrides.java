@@ -68,6 +68,13 @@ public final class JavaMethodOverrides {
     private Map<String, TypeExpr> typeErasures;
     private boolean incompleteHierarchy;
 
+    /**
+     * Creates an override resolver for the given document text.
+     *
+     * @param document source text corresponding to the syntax tree being analyzed
+     * @param projectIndex visible project symbols, or {@code null} to use the runtime library
+     * @param activityCheck callback that checks whether analysis may continue
+     */
     public JavaMethodOverrides(String document, @Nullable JavaSymbolIndex projectIndex, Runnable activityCheck) {
         this.activityCheck = activityCheck instanceof ActivityCheckpoint
             ? activityCheck
@@ -759,7 +766,6 @@ public final class JavaMethodOverrides {
                 false, false, false));
         }
 
-
         boolean constructorsKnown = !isInterface
             && (stub.enclosingClassName() == null || stub.enclosingClassName().isEmpty());
         return new TypeInfo(binaryTypeParameters(stub.typeParameters()), List.copyOf(superTypes),
@@ -1237,6 +1243,12 @@ public final class JavaMethodOverrides {
     private record RequiredMethod(Candidate candidate, Access access, boolean includeThrows) {
     }
 
+    /**
+     * Finds the body to inspect for missing implementations in a concrete class, enum, record, or anonymous class.
+     *
+     * @param declaration type declaration or class instance creation expression to inspect
+     * @return the braced body, or {@code null} if the declaration is ineligible or its braces are incomplete
+     */
     public static @Nullable SyntaxNode implementationBody(SyntaxNode declaration) {
         String bodyKind = switch (declaration.kind().id()) {
             case "JAVA_CLASS_DECLARATION" -> JavaSyntaxKinds.CLASS_BODY.id();
@@ -1261,6 +1273,15 @@ public final class JavaMethodOverrides {
                 tokenKindId(JavaTokenType.CLOSE_BRACE)) != null ? body : null;
     }
 
+    /**
+     * Finds inherited methods that still require an implementation in the given declaration.
+     *
+     * @param tree parsed source containing the declaration
+     * @param declaration type declaration or anonymous class creation to check
+     * @param projectIndex index of visible project symbols
+     * @param activityCheck callback that checks whether analysis may continue
+     * @return the methods to implement, or {@code null} if none are required or the hierarchy cannot be resolved
+     */
     public static @Nullable Implementation missingImplementation(
         SyntaxTree tree,
         SyntaxNode declaration,
@@ -1532,6 +1553,9 @@ public final class JavaMethodOverrides {
         return new MethodTemplate(text, caretOffset, String.join(", ", parameterTypes));
     }
 
+    /**
+     * Inherited methods that need implementations in a particular type declaration.
+     */
     public static final class Implementation {
         private final JavaMethodOverrides overrides;
         private final List<RequiredMethod> methods;
@@ -1541,6 +1565,11 @@ public final class JavaMethodOverrides {
             this.methods = methods;
         }
 
+        /**
+         * Generates method stubs in the context of the target declaration.
+         *
+         * @return method source and the import insertions needed by that source
+         */
         public Stubs generate() {
             overrides.itemImports.clear();
             List<String> declarations = methods.stream()
@@ -1551,6 +1580,12 @@ public final class JavaMethodOverrides {
         }
     }
 
+    /**
+     * Source changes for implementing the missing inherited methods.
+     *
+     * @param declarations method declarations to insert into the target body
+     * @param imports edits that insert imports used by the declarations
+     */
     public record Stubs(List<String> declarations, List<CompletionItem.Insertion> imports) {
     }
 

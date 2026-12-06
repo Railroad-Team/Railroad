@@ -36,6 +36,11 @@ public final class GradleTestResults {
 
     private final Set<String> failedTasks = new HashSet<>();
 
+    /**
+     * Records failed task paths and individual JVM test outcomes from Gradle finish events.
+     *
+     * @param event build progress event to inspect
+     */
     public synchronized void record(ProgressEvent event) {
         if (event instanceof TaskFinishEvent task && task.getResult() instanceof TaskFailureResult) {
             failedTasks.add(task.getDescriptor().getTaskPath());
@@ -105,26 +110,46 @@ public final class GradleTestResults {
 
     /**
      * Whether the test results account for every failed task in this build.
+     *
+     * @return true if at least one task failed and every failed task has a recorded test failure
      */
     public synchronized boolean hasOnlyTestFailures() {
         return !failedTasks.isEmpty() && failedTasks.stream()
             .allMatch(task -> failures.stream().anyMatch(failure -> failure.taskPath().equals(task)));
     }
 
+    /**
+     * Counts individual JVM tests reported as successful in this run.
+     *
+     * @return the number of passed tests recorded so far
+     */
     public synchronized int passed() {
         return passed;
     }
 
+    /**
+     * Counts individual JVM tests reported as skipped in this run.
+     *
+     * @return the number of skipped tests recorded so far
+     */
     public synchronized int skipped() {
         return skipped;
     }
 
+    /**
+     * Returns the individual test failures recorded so far.
+     *
+     * @return an immutable snapshot in the order the failures were recorded
+     */
     public synchronized List<FailedTest> failures() {
         return List.copyOf(failures);
     }
 
     /**
      * CLI test filters are intersected with the test task's own includes and scoped to their task.
+     *
+     * @return task paths with their rerun flags and method filters, or an empty list if any failure lacks
+     *         a selector or task path or there are no failures
      */
     public synchronized List<String> failedTestArguments() {
         Map<String, Set<String>> tasks = new LinkedHashMap<>();
@@ -148,12 +173,30 @@ public final class GradleTestResults {
         return List.copyOf(arguments);
     }
 
+    /**
+     * A project source location recovered from a stack frame.
+     *
+     * @param file Java source file containing the frame
+     * @param line one-based line number reported in the stack trace
+     */
     public record SourceLine(Path file, int line) {
     }
 
+    /**
+     * An individual JVM test failure reported by Gradle.
+     *
+     * @param selector class and method name accepted by Gradle's {@code --tests}, or {@code null} if unavailable
+     * @param label test name for display in the results view
+     * @param details failure messages, assertion differences, and stack traces when available
+     * @param taskPath path of the Gradle task that ran the test, or an empty string if unknown
+     */
     public record FailedTest(@Nullable String selector, String label, String details, String taskPath) {
         /**
          * Finds the first project frame, using the owning task's module to disambiguate identical class names.
+         *
+         * @param data launch configuration providing the project path and optional main source
+         * @param model Gradle model providing module source roots, or {@code null} to use conventional roots
+         * @return the first stack frame with a matching project source file, or empty if none is found
          */
         public Optional<SourceLine> source(GradleRunConfigurationData data, @Nullable GradleBuildModel model) {
             Path root = data.getGradleProjectPath();

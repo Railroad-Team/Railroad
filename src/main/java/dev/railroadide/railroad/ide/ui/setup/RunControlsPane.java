@@ -354,6 +354,8 @@ public final class RunControlsPane extends RRHBox {
 
     /**
      * Runs failed tests through the normal save and execution tracking.
+     *
+     * @param session finished Gradle session whose failed methods should run again
      */
     public void rerunFailedTests(RunSession session) {
         RunConfiguration<?> configuration = session.configuration();
@@ -515,7 +517,7 @@ public final class RunControlsPane extends RRHBox {
 
     private List<RunConfiguration<?>> getRunningConfigurations() {
         RunConfigurationManager manager = project.getRunConfigManager();
-        List<RunConfiguration<?>> configs = new ArrayList<RunConfiguration<?>>();
+        List<RunConfiguration<?>> configs = new ArrayList<>();
         for (UUID uuid : runningConfigurations.keySet()) {
             RunConfiguration<?> configuration = manager.getConfigurationByUUID(uuid);
             if (configuration != null) {

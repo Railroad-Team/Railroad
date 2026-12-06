@@ -21,11 +21,29 @@ public interface ProjectTypeIndex {
      * Kind of a declared type, as presented to the user.
      */
     enum Kind {
+        /**
+         * A class declaration.
+         */
         CLASS,
+        /**
+         * An interface declaration.
+         */
         INTERFACE,
+        /**
+         * An enumeration of named constants.
+         */
         ENUM,
+        /**
+         * A record with declared components.
+         */
         RECORD,
+        /**
+         * An annotation type declaration.
+         */
         ANNOTATION,
+        /**
+         * A trait that can supply members to implementing classes.
+         */
         TRAIT
     }
 

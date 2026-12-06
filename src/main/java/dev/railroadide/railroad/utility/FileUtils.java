@@ -506,10 +506,19 @@ public final class FileUtils {
         });
     }
 
+    /**
+     * Checks for the two-byte gzip signature at the stream's current position. A stream that supports marking
+     * is reset after the header is read. Other streams may advance due to buffering.
+     *
+     * @param stream stream to inspect
+     * @return true if the next two bytes match the gzip signature
+     * @throws RuntimeException if reading or resetting the stream fails
+     */
     public static boolean isGzipFile(InputStream stream) {
         if (!stream.markSupported()) {
             stream = new BufferedInputStream(stream);
         }
+
         stream.mark(2);
 
         int magic = 0;
@@ -523,10 +532,19 @@ public final class FileUtils {
         return magic == GZIPInputStream.GZIP_MAGIC;
     }
 
+    /**
+     * Checks the next two bytes for a recognized zlib header. A stream that supports marking is reset after
+     * reading. Other streams may advance due to buffering.
+     *
+     * @param stream stream to inspect
+     * @return true for the headers {@code 78 01}, {@code 78 9C}, or {@code 78 DA} (hexadecimal)
+     * @throws RuntimeException if reading or resetting the stream fails
+     */
     public static boolean isZlibFile(InputStream stream) {
         if (!stream.markSupported()) {
             stream = new BufferedInputStream(stream);
         }
+
         stream.mark(2);
 
         int magic = 0;
@@ -540,6 +558,13 @@ public final class FileUtils {
         return magic == 0xDA78 || magic == 0x9C78 || magic == 0x0178;
     }
 
+    /**
+     * Checks a file's header for the gzip signature.
+     *
+     * @param path file to inspect
+     * @return true if the file begins with the gzip signature
+     * @throws RuntimeException if the file cannot be opened or read
+     */
     public static boolean isGzipFile(Path path) {
         try (var stream = Files.newInputStream(path)) {
             return isGzipFile(stream);
@@ -548,6 +573,13 @@ public final class FileUtils {
         }
     }
 
+    /**
+     * Checks a file's header for one of the zlib signatures recognized by {@link #isZlibFile(InputStream)}.
+     *
+     * @param path file to inspect
+     * @return true if the file begins with a recognized zlib signature
+     * @throws RuntimeException if the file cannot be opened or read
+     */
     public static boolean isZlibFile(Path path) {
         try (var stream = Files.newInputStream(path)) {
             return isZlibFile(stream);

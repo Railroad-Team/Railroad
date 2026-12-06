@@ -80,7 +80,7 @@ public class NbtViewerPane extends BorderPane implements NbtContentHost.Listener
 
         var snbt = new StringBuilder();
         tag.writeSnbt(snbt, 0, prettyPrint);
-        var content = new ClipboardContent();
+        ClipboardContent content = new ClipboardContent();
         content.putString(snbt.toString());
         Clipboard.getSystemClipboard().setContent(content);
     }

@@ -30,9 +30,9 @@ public final class NbtContentHost extends BinaryContentHost {
      * Creates a host and the file backing it serves. Nothing is read until {@link #load()}.
      *
      * @param documentId identity of the document
-     * @param file       backing file
+     * @param file backing file
      * @param languageId stable language identifier
-     * @param listener   receiver of content changes and external-change presentation requests
+     * @param listener receiver of content changes and external-change presentation requests
      */
     public NbtContentHost(DocumentId documentId, Path file, String languageId, Listener listener) {
         this.listener = Objects.requireNonNull(listener, "listener");

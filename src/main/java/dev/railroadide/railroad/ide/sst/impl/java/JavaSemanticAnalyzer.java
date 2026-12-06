@@ -561,6 +561,8 @@ public final class JavaSemanticAnalyzer {
     }
 
     /**
+     * The semantic model and visible local variable types used for value completion.
+     *
      * @param model semantic facts for the source being completed
      * @param localTypes visible local names and their type labels, with an empty label for unknown types
      */
@@ -568,6 +570,8 @@ public final class JavaSemanticAnalyzer {
     }
 
     /**
+     * The semantic model and receiver type bounds used for member completion.
+     *
      * @param model semantic facts for the source being completed
      * @param receiverBounds qualified bounds for a type-variable receiver, or empty for other receivers
      */
