@@ -10,7 +10,8 @@ public final class LanguageSupports {
     private static final List<LanguageSupport> BUILT_INS = List.of(new JavaLanguageSupport(),
         new GroovyLanguageSupport(), new JsonLanguageSupport(), new MarkdownLanguageSupport(),
         PlainTextLanguageSupport.INSTANCE,
-        ImageLanguageSupport.INSTANCE);
+        ImageLanguageSupport.INSTANCE,
+        NbtLanguageSupport.INSTANCE);
 
     private LanguageSupports() {
     }

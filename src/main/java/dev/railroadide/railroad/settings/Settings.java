@@ -537,6 +537,15 @@ public final class Settings {
             .defaultValue(CaretPositionFormat.COLON)
             .build());
 
+    public static final Setting<Integer> NBT_MAX_DEPTH = registerSetting(
+        Setting.builder(Integer.class, "railroad:nbt_max_depth")
+            .treePath("minecraft")
+            .category(SettingCategory.simple("railroad:minecraft.nbt"))
+            .codec(DefaultSettingCodecs.NON_NEGATIVE_INTEGER)
+            .defaultValue(512)
+            .canBeNull(false)
+            .build());
+
     /**
      * Triggers class initialization so all built-in settings are registered.
      */

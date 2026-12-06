@@ -1,0 +1,298 @@
+package dev.railroadide.railroad.ide.ui;
+
+import dev.railroadide.railroad.ide.language.EditorOpenView;
+import dev.railroadide.railroad.ide.language.impl.NbtLanguageSupport;
+import dev.railroadide.railroad.ide.sst.document.api.DocumentId;
+import dev.railroadide.railroad.ide.ui.editor.EditorFileBacking;
+import dev.railroadide.railroad.ide.ui.editor.FileBackedEditor;
+import javafx.application.Platform;
+import javafx.scene.Scene;
+import javafx.scene.control.Label;
+import javafx.scene.control.TreeCell;
+import javafx.scene.control.TreeItem;
+import javafx.scene.control.TreeView;
+import javafx.scene.image.ImageView;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
+import javafx.scene.input.MouseButton;
+import javafx.scene.input.MouseEvent;
+import javafx.scene.layout.HBox;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.InputStream;
+import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+public class NbtViewerPaneTest {
+    @TempDir
+    public Path tempDirectory;
+
+    @BeforeAll
+    public static void startJavaFx() throws Exception {
+        var started = new CountDownLatch(1);
+        try {
+            Platform.startup(started::countDown);
+        } catch (IllegalStateException alreadyStarted) {
+            Platform.runLater(started::countDown);
+        }
+
+        assertTrue(started.await(10, TimeUnit.SECONDS));
+    }
+
+    @Test
+    public void showsTheRootCompoundExpandedWithItsEntriesInFileOrder() throws Exception {
+        EditorOpenView view = open(Files.write(tempDirectory.resolve("level.dat"),
+            fixture("all_tags.uncompressed.nbt")));
+        try {
+            onFxThread(() -> {
+                TreeView<NbtViewerPane.NbtNode> tree = pane(view).treeView();
+                assertSame(tree, pane(view).getCenter());
+                TreeItem<NbtViewerPane.NbtNode> root = tree.getRoot();
+                assertEquals("Level", root.getValue().label());
+                assertTrue(root.isExpanded());
+                List<String> labels = root.getChildren().stream().map(child -> child.getValue().label()).toList();
+                assertEquals(32, labels.size());
+                assertEquals(List.of("byteMax", "byteMin", "shortMax"), labels.subList(0, 3));
+                assertEquals("deep", labels.getLast());
+                assertTrue(labels.contains(""));
+                assertTrue(child(root, "emptyListOfEnd").isLeaf());
+                assertTrue(child(root, "emptyCompound").isLeaf());
+                assertFalse(child(root, "listOfLists").isLeaf());
+                return null;
+            });
+        } finally {
+            close(view);
+        }
+    }
+
+    @Test
+    public void rendersValuesBesideTheirNamesWithAnIcon() throws Exception {
+        EditorOpenView view = open(Files.write(tempDirectory.resolve("level.dat"),
+            fixture("all_tags.uncompressed.nbt")));
+        try {
+            onFxThread(() -> {
+                NbtViewerPane pane = pane(view);
+                new Scene(pane, 600, 2000);
+                pane.applyCss();
+                pane.layout();
+                List<HBox> rows = pane.treeView().lookupAll(".tree-cell").stream()
+                    .map(node -> ((TreeCell<?>) node).getGraphic()).filter(HBox.class::isInstance)
+                    .map(HBox.class::cast).toList();
+                List<String> texts = rows.stream().map(row -> row.getChildren().stream()
+                    .filter(Label.class::isInstance).map(label -> ((Label) label).getText())
+                    .collect(Collectors.joining(" "))).toList();
+                assertTrue(texts.contains("Level: 32"), texts.toString());
+                assertTrue(texts.contains("byteMin: -128"), texts.toString());
+                assertTrue(texts.contains("longMax: 9223372036854775807"), texts.toString());
+                assertTrue(texts.contains("modifiedUtf8: null:\u0000 euro:€ emoji:😀"),
+                    texts.toString());
+                assertTrue(texts.contains("byteArray: 1000"), texts.toString());
+                assertTrue(texts.contains("emptyCompound: 0"), texts.toString());
+                assertTrue(rows.stream().allMatch(row -> row.getChildren().getFirst() instanceof ImageView icon
+                    && icon.getImage() != null));
+                return null;
+            });
+        } finally {
+            close(view);
+        }
+    }
+
+    @Test
+    public void listsArrayAndListElementsByIndex() throws Exception {
+        EditorOpenView view = open(Files.write(tempDirectory.resolve("level.dat"),
+            fixture("all_tags.uncompressed.nbt")));
+        try {
+            onFxThread(() -> {
+                TreeItem<NbtViewerPane.NbtNode> root = pane(view).treeView().getRoot();
+                TreeItem<NbtViewerPane.NbtNode> array = child(root, "byteArray");
+                assertEquals(101, array.getChildren().size());
+                assertEquals("[99]", array.getChildren().get(99).getValue().label());
+                assertEquals("[...]", array.getChildren().getLast().getValue().label());
+                assertTrue(array.getChildren().getFirst().isLeaf());
+                assertEquals(List.of("[0]", "[1]", "[2]", "[3]", "[4]"),
+                    child(root, "intArray").getChildren().stream().map(item -> item.getValue().label()).toList());
+                TreeItem<NbtViewerPane.NbtNode> lists = child(root, "listOfLists");
+                assertEquals(List.of("[0]", "[1]", "[2]"),
+                    lists.getChildren().stream().map(item -> item.getValue().label()).toList());
+                assertTrue(child(lists, "[1]").isLeaf());
+                return null;
+            });
+        } finally {
+            close(view);
+        }
+    }
+
+    @Test
+    public void showsTheNextHundredChildrenWhenTheShowMoreRowIsActivated() throws Exception {
+        EditorOpenView view = open(Files.write(tempDirectory.resolve("level.dat"),
+            fixture("all_tags.uncompressed.nbt")));
+        try {
+            onFxThread(() -> {
+                NbtViewerPane pane = pane(view);
+                TreeView<NbtViewerPane.NbtNode> tree = pane.treeView();
+                TreeItem<NbtViewerPane.NbtNode> array = child(tree.getRoot(), "byteArray");
+                array.setExpanded(true);
+                tree.getSelectionModel().select(array.getChildren().getLast());
+                tree.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.ENTER, false, false, false,
+                    false));
+                assertEquals(201, array.getChildren().size());
+                assertEquals("[100]", tree.getSelectionModel().getSelectedItem().getValue().label());
+
+                new Scene(pane, 600, 400);
+                for (int page = 2; page < 10; page++) {
+                    tree.scrollTo(tree.getRow(array.getChildren().getLast()));
+                    pane.applyCss();
+                    pane.layout();
+                    TreeCell<?> more = pane.lookupAll(".tree-cell").stream().map(node -> (TreeCell<?>) node)
+                        .filter(cell -> cell.getTreeItem() == array.getChildren().getLast()).findFirst()
+                        .orElseThrow();
+                    more.fireEvent(new MouseEvent(MouseEvent.MOUSE_CLICKED, 0, 0, 0, 0, MouseButton.PRIMARY, 1,
+                        false, false, false, false, true, false, false, true, false, false, null));
+                }
+
+                assertEquals(1000, array.getChildren().size());
+                assertEquals("[999]", array.getChildren().getLast().getValue().label());
+                return null;
+            });
+        } finally {
+            close(view);
+        }
+    }
+
+    @Test
+    public void showsAMessageForInvalidAndMissingFiles() throws Exception {
+        EditorOpenView invalid = open(Files.write(tempDirectory.resolve("broken.dat"), fixture("truncated.nbt")));
+        EditorOpenView missing = open(tempDirectory.resolve("missing.dat"));
+        try {
+            onFxThread(() -> {
+                for (EditorOpenView view : List.of(invalid, missing)) {
+                    Label message = assertInstanceOf(Label.class, pane(view).getCenter());
+                    assertTrue(message.getStyleClass().contains("nbt-viewer-message"));
+                    assertNull(pane(view).treeView().getRoot());
+                }
+
+                return null;
+            });
+        } finally {
+            close(invalid);
+            close(missing);
+        }
+    }
+
+    @Test
+    public void keepsExpandedAndSelectedTagsWhenAnExternalChangeReloads() throws Exception {
+        byte[] original = fixture("all_tags.uncompressed.nbt");
+        Path file = Files.write(tempDirectory.resolve("level.dat"), original);
+        EditorOpenView view = open(file);
+        try {
+            onFxThread(() -> {
+                TreeView<NbtViewerPane.NbtNode> tree = pane(view).treeView();
+                TreeItem<NbtViewerPane.NbtNode> nested = child(tree.getRoot(), "nested compound test");
+                nested.setExpanded(true);
+                TreeItem<NbtViewerPane.NbtNode> array = child(tree.getRoot(), "byteArray");
+                array.setExpanded(true);
+                tree.getSelectionModel().select(array.getChildren().getLast());
+                tree.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.ENTER, false, false, false,
+                    false));
+                tree.getSelectionModel().select(child(nested, "egg"));
+                return null;
+            });
+
+            Files.write(file, replace(original, "Eggbert", "Eggbart"));
+            onFxThread(() -> {
+                handleExternalChange(view.fileEditor());
+                return null;
+            });
+
+            onFxThread(() -> {
+                TreeView<NbtViewerPane.NbtNode> tree = pane(view).treeView();
+                TreeItem<NbtViewerPane.NbtNode> nested = child(tree.getRoot(), "nested compound test");
+                assertTrue(tree.getRoot().isExpanded());
+                assertTrue(nested.isExpanded());
+                TreeItem<NbtViewerPane.NbtNode> egg = tree.getSelectionModel().getSelectedItem();
+                assertSame(child(nested, "egg"), egg);
+                assertFalse(egg.isExpanded());
+                assertTrue(child(egg, "name").getValue().tag().toString().contains("Eggbart"));
+                TreeItem<NbtViewerPane.NbtNode> array = child(tree.getRoot(), "byteArray");
+                assertTrue(array.isExpanded());
+                assertEquals(201, array.getChildren().size());
+                return null;
+            });
+        } finally {
+            close(view);
+        }
+    }
+
+    private static EditorOpenView open(Path file) throws Exception {
+        return onFxThread(() -> NbtLanguageSupport.INSTANCE.open(null, DocumentId.create(), file));
+    }
+
+    private static NbtViewerPane pane(EditorOpenView view) {
+        return assertInstanceOf(NbtViewerPane.class, view.content());
+    }
+
+    private static TreeItem<NbtViewerPane.NbtNode> child(TreeItem<NbtViewerPane.NbtNode> parent, String label) {
+        return parent.getChildren().stream().filter(item -> item.getValue().label().equals(label)).findFirst()
+            .orElseThrow(() -> new AssertionError("No child " + label));
+    }
+
+    private static void close(EditorOpenView view) throws Exception {
+        onFxThread(() -> {
+            FileBackedEditor editor = view.fileEditor();
+            editor.discardChangesOnClose();
+            editor.close();
+            return null;
+        });
+    }
+
+    private static byte[] fixture(String name) throws Exception {
+        try (InputStream input = NbtViewerPaneTest.class.getResourceAsStream("/nbt/" + name)) {
+            assertNotNull(input, name);
+            return input.readAllBytes();
+        }
+    }
+
+    private static byte[] replace(byte[] content, String target, String replacement) {
+        byte[] from = target.getBytes(StandardCharsets.UTF_8);
+        byte[] to = replacement.getBytes(StandardCharsets.UTF_8);
+        assertEquals(from.length, to.length);
+        byte[] result = content.clone();
+        for (int index = 0; index <= result.length - from.length; index++) {
+            boolean matches = true;
+            for (int offset = 0; offset < from.length && matches; offset++) {
+                matches = result[index + offset] == from[offset];
+            }
+
+            if (matches) {
+                System.arraycopy(to, 0, result, index, to.length);
+                return result;
+            }
+        }
+
+        throw new AssertionError("Fixture does not contain " + target);
+    }
+
+    private static void handleExternalChange(FileBackedEditor editor) throws ReflectiveOperationException {
+        Method method = EditorFileBacking.class.getDeclaredMethod("handleExternalChange", Path.class);
+        method.setAccessible(true);
+        method.invoke(editor, editor.getFilePath());
+    }
+
+    private static <T> T onFxThread(Callable<T> action) throws Exception {
+        var task = new FutureTask<>(action);
+        Platform.runLater(task);
+        return task.get(10, TimeUnit.SECONDS);
+    }
+}

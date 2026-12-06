@@ -10,6 +10,7 @@ import javafx.scene.control.Tab;
 import org.kordamp.ikonli.fontawesome6.FontAwesomeRegular;
 import org.kordamp.ikonli.javafx.FontIcon;
 
+import java.io.BufferedInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
@@ -19,8 +20,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.*;
-import java.util.List;
 import java.util.stream.Stream;
+import java.util.zip.GZIPInputStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -503,5 +504,55 @@ public final class FileUtils {
 
             pane.getSelectionModel().select(terminalTab);
         });
+    }
+
+    public static boolean isGzipFile(InputStream stream) {
+        if (!stream.markSupported()) {
+            stream = new BufferedInputStream(stream);
+        }
+        stream.mark(2);
+
+        int magic = 0;
+        try {
+            magic = stream.read() & 0xFF | ((stream.read() << 8) & 0xFF00);
+            stream.reset();
+        } catch (IOException exception) {
+            throw new RuntimeException("Failed to check if stream is GZIP", exception);
+        }
+
+        return magic == GZIPInputStream.GZIP_MAGIC;
+    }
+
+    public static boolean isZlibFile(InputStream stream) {
+        if (!stream.markSupported()) {
+            stream = new BufferedInputStream(stream);
+        }
+        stream.mark(2);
+
+        int magic = 0;
+        try {
+            magic = stream.read() & 0xFF | ((stream.read() << 8) & 0xFF00);
+            stream.reset();
+        } catch (IOException exception) {
+            throw new RuntimeException("Failed to check if stream is ZLIB", exception);
+        }
+
+        return magic == 0xDA78 || magic == 0x9C78 || magic == 0x0178;
+    }
+
+    public static boolean isGzipFile(Path path) {
+        try (var stream = Files.newInputStream(path)) {
+            return isGzipFile(stream);
+        } catch (IOException exception) {
+            throw new RuntimeException("Failed to check if file is GZIP", exception);
+        }
+    }
+
+    public static boolean isZlibFile(Path path) {
+        try (var stream = Files.newInputStream(path)) {
+            return isZlibFile(stream);
+        } catch (IOException exception) {
+            throw new RuntimeException("Failed to check if file is ZLIB", exception);
+        }
     }
 }
