@@ -266,7 +266,7 @@ public final class Commands {
         "railroad:save",
         "railroad.menu.file.save",
         _ -> Services.EDITOR_TAB_MANAGER.activeTab()
-            .map(tab -> tab.view().activeEditor() != null)
+            .map(tab -> tab.view().fileEditor() != null)
             .orElse(false),
         _ -> showSaveFailures(Services.EDITOR_TAB_MANAGER.saveActive()),
         List.of(new KeybindData(
@@ -282,7 +282,7 @@ public final class Commands {
         "railroad:save_as",
         "railroad.menu.file.save_as",
         _ -> Services.EDITOR_TAB_MANAGER.activeTab()
-            .map(tab -> tab.view().activeEditor() != null)
+            .map(tab -> tab.view().fileEditor() != null)
             .orElse(false),
         _ -> saveActiveAs(),
         List.of(new KeybindData(
@@ -1157,7 +1157,7 @@ public final class Commands {
 
     private static void saveActiveAs() {
         EditorTab activeTab = Services.EDITOR_TAB_MANAGER.activeTab().orElse(null);
-        if (activeTab == null || activeTab.view().activeEditor() == null)
+        if (activeTab == null || activeTab.view().fileEditor() == null)
             return;
 
         var fileChooser = new FileChooser();

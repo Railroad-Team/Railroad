@@ -2,7 +2,9 @@ package dev.railroadide.railroad.ide.ui.codeeditor;
 
 import dev.railroadide.railroad.Railroad;
 import dev.railroadide.railroad.ide.sst.document.api.*;
+import dev.railroadide.railroad.ide.ui.editor.EditorFileBacking;
 import dev.railroadide.railroad.ide.ui.editor.EditorSaveState;
+import dev.railroadide.railroad.ide.ui.editor.FileBackedEditor;
 import dev.railroadide.railroad.plugin.defaults.FileSystemDocument;
 import dev.railroadide.railroad.plugin.spi.dto.Document;
 import dev.railroadide.railroad.plugin.spi.editor.*;
@@ -56,76 +58,35 @@ import org.fxmisc.richtext.MultiChangeBuilder;
  * Edits a file with observable save state, autosaving, and external-file change handling.
  */
 @Slf4j
-public class TextEditorPane extends CodeArea implements AutoCloseable {
+public class TextEditorPane extends CodeArea implements FileBackedEditor {
     private static final int[] FONT_SIZES = {6, 8, 10, 12, 14, 16, 18, 20, 24, 26, 28, 30, 36, 40, 48, 56, 60};
 
-    private static final Duration SAVE_DELAY = Duration.ofMillis(400);
     private static final Duration CHANGE_DEBOUNCE = Duration.ofMillis(150);
 
-    private static final ScheduledExecutorService SAVE_EXECUTOR = Executors.newScheduledThreadPool(
-        Math.max(2, Runtime.getRuntime().availableProcessors() / 2),
-        namedThreadFactory("railroad-editor-save-"));
-
-    static {
-        ShutdownHooks.addHook(() -> {
-            SAVE_EXECUTOR.shutdown();
-            try {
-                if (!SAVE_EXECUTOR.awaitTermination(5, TimeUnit.SECONDS)) {
-                    SAVE_EXECUTOR.shutdownNow();
-                }
-            } catch (InterruptedException interruptedException) {
-                Thread.currentThread().interrupt();
-                SAVE_EXECUTOR.shutdownNow();
-            }
-        });
-    }
-
-    @Getter
-    protected volatile Path filePath;
     @Getter
     protected final String languageId;
 
     @Getter
     private final EditorGutter gutter;
 
-    private final AtomicReference<String> lastSavedText = new AtomicReference<>("");
+    private final EditorFileBacking<String, TextDocumentSnapshot> fileBacking;
     private volatile String lineSeparator = "\n";
-    private final AtomicReference<TextDocumentSnapshot> pendingSnapshot = new AtomicReference<>();
-
-    private final ExecutorService watcherExecutor = Executors.newSingleThreadExecutor(
-        namedThreadFactory("railroad-editor-watch-"));
-
-    private WatchService watchService;
     private Subscription changeSubscription;
     private Subscription dirtySubscription;
-    private ScheduledFuture<?> pendingSaveTask;
     private final ShutdownHooks.Registration shutdownRegistration;
     private final BiConsumer<Integer, Integer> tabWidthListener = (_, _) -> applyEditorStyles();
     private final BiConsumer<String, String> fontFamilyListener = (_, _) -> applyEditorStyles();
-    private final ReadOnlyObjectWrapper<EditorSaveState> saveState = new ReadOnlyObjectWrapper<>(this, "saveState",
-        EditorSaveState.CLEAN);
     private final ReadOnlyBooleanWrapper dirty = new ReadOnlyBooleanWrapper(this, "dirty");
     private final ReadOnlyBooleanWrapper saving = new ReadOnlyBooleanWrapper(this, "saving");
     private final ReadOnlyBooleanWrapper saved = new ReadOnlyBooleanWrapper(this, "saved");
     private final ReadOnlyBooleanWrapper saveFailed = new ReadOnlyBooleanWrapper(this, "saveFailed");
-    private final AtomicLong editVersion = new AtomicLong();
+    private final AtomicBoolean released = new AtomicBoolean();
     private final EventHandler<MouseEvent> detachedPressForwarder = this::forwardFromDetachedPressTarget;
     private @Nullable Node pressTarget;
     protected final DocumentId documentId;
-    private final boolean initialContentLoaded;
-    private volatile boolean backingReadFailed;
-    private volatile DocumentStore documentStore;
-    private final AtomicLong savedVersion = new AtomicLong();
-    private volatile boolean backingFileMissing;
-    private volatile boolean discardChangesOnClose;
-    private boolean applyingExternalReload;
-    private volatile boolean closed;
-    private final Object saveLock = new Object();
     private final TextEditorAccess textEditorAccess = new PublishedTextAccess();
     private final List<EditorSubscription> editorSubscriptions = new CopyOnWriteArrayList<>();
     private volatile SharedUndoHistory sharedUndoHistory;
-    private String pendingExternalText;
-    private String displayedExternalText;
     private ExternalChangeDialog externalChangeDialog;
 
     private int fontSizeIndex = 5;
@@ -156,7 +117,7 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
      */
     public void showExecutionLine(int line) {
         clearExecutionLine();
-        if (closed || line < 1 || line > getParagraphs().size())
+        if (isEditorClosed() || line < 1 || line > getParagraphs().size())
             return;
 
         int paragraph = line - 1;
@@ -220,8 +181,10 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
      */
     public TextEditorPane(DocumentId documentId, Path item, String languageId) {
         this.documentId = Objects.requireNonNull(documentId, "documentId");
-        this.filePath = Objects.requireNonNull(item, "item");
         this.languageId = Objects.requireNonNull(languageId, "languageId");
+        this.fileBacking = new EditorFileBacking<>(documentId, Objects.requireNonNull(item, "item"), languageId,
+            new TextBackingHost());
+        ReadOnlyObjectProperty<EditorSaveState> saveState = fileBacking.saveStateProperty();
         dirty.bind(saveState.isNotEqualTo(EditorSaveState.CLEAN));
         saving.bind(saveState.isEqualTo(EditorSaveState.SAVING));
         saved.bind(saveState.isEqualTo(EditorSaveState.CLEAN));
@@ -232,27 +195,21 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
         setOnSelectionDropped(this::finishSelectionDrag);
         addEventFilter(MouseEvent.MOUSE_PRESSED, this::trackPressTarget);
 
-        initialContentLoaded = loadInitialContent();
+        boolean loaded = fileBacking.load("");
         // Loading is not an edit; undoing it would empty the editor and, once saved, the file.
         getUndoManager().forgetHistory();
-        backingReadFailed = !initialContentLoaded;
-        if (initialContentLoaded && !Files.isWritable(filePath)) {
+        if (loaded && !Files.isWritable(item)) {
             setEditable(false);
         }
 
-        if (backingReadFailed) {
-            setSaveState(EditorSaveState.ERROR);
-        }
-
-        pendingSnapshot.set(captureSnapshot());
         configureFontControls();
         configureIndentationBehaviour();
         subscribeToChanges();
-        startExternalWatcher();
+        fileBacking.startWatching();
 
         moveTo(0);
         Platform.runLater(() -> {
-            if (!closed && getAnchor() == 0 && getCaretPosition() == 0) {
+            if (!isEditorClosed() && getAnchor() == 0 && getCaretPosition() == 0) {
                 scrollToPixel(0, 0);
             }
         });
@@ -310,10 +267,9 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
      *
      * @return immutable text revision with this editor's stable identity and current edit version
      */
+    @Override
     public final TextDocumentSnapshot captureSnapshot() {
-        DocumentUri uri = DocumentUri.fromPath(filePath);
-        return new TextDocumentSnapshot(documentId, uri, new DocumentVersion(editVersion.get()), languageId,
-            DocumentOrigin.original(uri), getText(), StandardCharsets.UTF_8);
+        return fileBacking.captureSnapshot();
     }
 
     /**
@@ -321,6 +277,7 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
      *
      * @return stable document identity
      */
+    @Override
     public final DocumentId getDocumentId() {
         return documentId;
     }
@@ -397,13 +354,13 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
     }
 
     private TextDocumentSnapshot publishedSnapshot() {
-        DocumentStore store = documentStore;
-        if (closed || store == null)
+        DocumentStore store = fileBacking.documentStore();
+        if (isEditorClosed() || store == null)
             return null;
 
         DocumentSnapshot current = store.current(documentId).orElse(null);
         return current instanceof TextDocumentSnapshot snapshot && snapshot.text().equals(getText())
-            && snapshot.uri().equals(DocumentUri.fromPath(filePath)) ? snapshot : null;
+            && snapshot.uri().equals(DocumentUri.fromPath(getFilePath())) ? snapshot : null;
     }
 
     private static boolean sameSnapshot(TextDocumentSnapshot first, TextDocumentSnapshot second) {
@@ -414,7 +371,7 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
     }
 
     private EditResult validateExpected(TextDocumentSnapshot expected) {
-        if (closed)
+        if (isEditorClosed())
             return EditResult.CLOSED;
 
         if (expected == null)
@@ -428,12 +385,13 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
     }
 
     private boolean effectivelyEditable() {
-        return !closed && isEditable() && (!Files.exists(filePath) || Files.isWritable(filePath));
+        Path path = getFilePath();
+        return !isEditorClosed() && isEditable() && (!Files.exists(path) || Files.isWritable(path));
     }
 
     private EditResult applyReplacements(TextDocumentSnapshot expected, List<TextReplacement> replacements) {
         requireEditorThread();
-        synchronized (saveLock) {
+        synchronized (fileBacking.lock()) {
             EditResult validation = validateExpected(expected);
             if (validation != EditResult.APPLIED)
                 return validation;
@@ -488,7 +446,7 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
         @Override
         public void reveal() {
             requireEditorThread();
-            if (closed)
+            if (isEditorClosed())
                 throw new IllegalStateException("Text editor is closed");
 
             requestFollowCaret();
@@ -498,7 +456,7 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
         @Override
         public TextDocumentSnapshot snapshot() {
             requireEditorThread();
-            synchronized (saveLock) {
+            synchronized (fileBacking.lock()) {
                 TextDocumentSnapshot snapshot = publishedSnapshot();
                 if (snapshot == null)
                     throw new IllegalStateException("No reconciled published text is available");
@@ -510,7 +468,7 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
         @Override
         public TextSelection selection() {
             requireEditorThread();
-            if (closed)
+            if (isEditorClosed())
                 throw new IllegalStateException("Text editor is closed");
 
             return new TextSelection(getAnchor(), getCaretPosition());
@@ -519,7 +477,7 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
         @Override
         public EditResult selectAndReveal(TextDocumentSnapshot expected, TextSelection selection) {
             requireEditorThread();
-            synchronized (saveLock) {
+            synchronized (fileBacking.lock()) {
                 EditResult validation = validateExpected(expected);
                 if (validation != EditResult.APPLIED)
                     return validation;
@@ -548,8 +506,9 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
         public EditorSubscription observe(Consumer<TextDocumentSnapshot> listener) {
             requireEditorThread();
             Objects.requireNonNull(listener, "listener");
-            synchronized (saveLock) {
-                if (closed || documentStore == null)
+            synchronized (fileBacking.lock()) {
+                DocumentStore store = fileBacking.documentStore();
+                if (isEditorClosed() || store == null)
                     throw new IllegalStateException("Text editor is closed or not initialized");
 
                 SettledObservation<TextDocumentSnapshot> observation = new SettledObservation<>(listener) {
@@ -564,7 +523,7 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
                     }
                 };
 
-                observation.detach = documentStore.onChange(observation::schedule)::close;
+                observation.detach = store.onChange(observation::schedule)::close;
                 editorSubscriptions.add(observation);
                 observation.schedule();
                 return observation;
@@ -575,8 +534,8 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
         public EditorSubscription observeSelection(Consumer<TextSelection> listener) {
             requireEditorThread();
             Objects.requireNonNull(listener, "listener");
-            synchronized (saveLock) {
-                if (closed)
+            synchronized (fileBacking.lock()) {
+                if (isEditorClosed())
                     throw new IllegalStateException("Text editor is closed");
 
                 SettledObservation<TextSelection> observation = new SettledObservation<>(listener) {
@@ -625,9 +584,9 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
                 return;
 
             Platform.runLater(() -> {
-                synchronized (saveLock) {
+                synchronized (fileBacking.lock()) {
                     queued.set(false);
-                    if (!active.get() || closed)
+                    if (!active.get() || isEditorClosed())
                         return;
 
                     T value = current();
@@ -645,7 +604,7 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
 
         @Override
         public void close() {
-            synchronized (saveLock) {
+            synchronized (fileBacking.lock()) {
                 if (active.getAndSet(false)) {
                     detach.close();
                     editorSubscriptions.remove(this);
@@ -655,14 +614,29 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
     }
 
     /**
+     * Returns the content-independent file backing that saves, watches and publishes this editor's document.
+     *
+     * @return this editor's file backing
+     */
+    public final EditorFileBacking<String, TextDocumentSnapshot> fileBacking() {
+        return fileBacking;
+    }
+
+    @Override
+    public final Path getFilePath() {
+        return fileBacking.getFilePath();
+    }
+
+    /**
      * Reports whether construction successfully read the initial text from the file.
      * Missing or unreadable files use empty fallback text, which must not be published
      * as backing content. Later edits and reloads do not change this initial-load result.
      *
      * @return true if the initial file read succeeded, including an empty file
      */
+    @Override
     public final boolean isInitialContentLoaded() {
-        return initialContentLoaded;
+        return fileBacking.isInitialContentLoaded();
     }
 
     /**
@@ -672,11 +646,9 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
      * @param version saved backing revision assigned to the loaded content
      * @throws NullPointerException if the version is {@code null}
      */
+    @Override
     public final void restoreSavedVersion(DocumentVersion version) {
-        Objects.requireNonNull(version, "version");
-        editVersion.set(version.value());
-        savedVersion.set(version.value());
-        pendingSnapshot.set(captureSnapshot());
+        fileBacking.restoreSavedVersion(version);
     }
 
     /**
@@ -687,33 +659,11 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
      * @param backingVersion current backing revision, or null when backing is absent
      * @param stale whether the draft needs resolution against that baseline
      * @throws NullPointerException if the snapshot is null
-     * @throws IllegalArgumentException if the overlay belongs to another document
+     * @throws IllegalArgumentException if the overlay belongs to another document or is not text
      */
-    public final void restoreOverlay(TextDocumentSnapshot snapshot, DocumentVersion backingVersion, boolean stale) {
-        Objects.requireNonNull(snapshot, "snapshot");
-        if (!documentId.equals(snapshot.id()))
-            throw new IllegalArgumentException("Overlay belongs to another document");
-
-        applyingExternalReload = true;
-        try {
-            replaceText(snapshot.text());
-        } finally {
-            applyingExternalReload = false;
-        }
-
-        editVersion.set(snapshot.version().value());
-        savedVersion.set(backingVersion == null ? -1 : backingVersion.value());
-        pendingSnapshot.set(snapshot);
-        setSaveState(backingReadFailed
-            ? EditorSaveState.ERROR
-            : snapshot.version().equals(backingVersion) && matchesLastSaved(snapshot.text())
-                ? EditorSaveState.CLEAN
-                : EditorSaveState.DIRTY);
-        if (stale && !backingReadFailed) {
-            pendingExternalText = lastSavedText.get();
-            Path restoredPath = filePath;
-            Platform.runLater(() -> processExternalChange(restoredPath));
-        }
+    @Override
+    public final void restoreOverlay(DocumentSnapshot snapshot, DocumentVersion backingVersion, boolean stale) {
+        fileBacking.restoreOverlay(snapshot, backingVersion, stale);
     }
 
     /**
@@ -724,8 +674,9 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
      * @param documentStore project store that owns this document's backing snapshot
      * @throws NullPointerException if the store is {@code null}
      */
+    @Override
     public final void setDocumentStore(DocumentStore documentStore) {
-        this.documentStore = Objects.requireNonNull(documentStore, "documentStore");
+        fileBacking.setDocumentStore(documentStore);
         documentStoreAttached();
     }
 
@@ -739,7 +690,7 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
      * @return the associated project store, or {@code null} before initialization
      */
     protected final DocumentStore getDocumentStore() {
-        return documentStore;
+        return fileBacking.documentStore();
     }
 
     /**
@@ -747,66 +698,33 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
      *
      * @return whether this editor completed closure
      */
+    @Override
     public final boolean isEditorClosed() {
-        return closed;
+        return fileBacking.isEditorClosed();
     }
-
-    private boolean retainDraftOnClose;
 
     /**
      * Releases a forcibly removed editor without retrying persistence or discarding its
      * published overlay. Reopening the document can recover that draft from the store.
      */
+    @Override
     public final void closeRetainingDraft() {
-        synchronized (saveLock) {
-            retainDraftOnClose = true;
+        synchronized (fileBacking.lock()) {
+            fileBacking.closeRetainingDraft();
             close();
         }
     }
 
     @Override
     public void close() {
-        synchronized (saveLock) {
-            if (closed)
-                return;
-
-            if (pendingSaveTask != null) {
-                pendingSaveTask.cancel(false);
-                pendingSaveTask = null;
-            }
-
-            if (!discardChangesOnClose && !retainDraftOnClose) {
-                // Every edit updates the immutable pending snapshot before the autosave debounce.
-                if (!persistSnapshot(pendingSnapshot.get()))
-                    return;
-            }
-
-            if (!retainDraftOnClose) {
-                DocumentStore store = documentStore;
-                DocumentState state = store == null ? null : store.state(documentId).orElse(null);
-                if (state != null && state.overlay() != null) {
-                    store.removeOverlay(documentId, state.overlay().version());
-                }
-            }
-
-            closed = true;
-        }
+        fileBacking.close();
+        if (!fileBacking.isEditorClosed() || !released.compareAndSet(false, true))
+            return;
 
         editorSubscriptions.forEach(EditorSubscription::close);
-
-        JavaFXUtils.runOnApplicationThread(this::closeExternalChangeDialog);
         shutdownRegistration.close();
         Settings.TAB_WIDTH.removeListener(tabWidthListener);
         Settings.EDITOR_FONT_FAMILY.removeListener(fontFamilyListener);
-
-        watcherExecutor.shutdownNow();
-        if (watchService != null) {
-            try {
-                watchService.close();
-            } catch (IOException _) {
-            }
-        }
-
         if (changeSubscription != null) {
             changeSubscription.unsubscribe();
             changeSubscription = null;
@@ -816,45 +734,6 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
             dirtySubscription.unsubscribe();
             dirtySubscription = null;
         }
-    }
-
-    /**
-     * Creates a factory for daemon threads with a numbered name prefix.
-     *
-     * @param prefix prefix for incrementally numbered daemon thread names
-     * @return factory that appends an increasing counter to the prefix
-     */
-    public static ThreadFactory namedThreadFactory(String prefix) {
-        var counter = new AtomicInteger();
-        return runnable -> {
-            var thread = new Thread(runnable, prefix + counter.incrementAndGet());
-            thread.setDaemon(true);
-            return thread;
-        };
-    }
-
-    private boolean loadInitialContent() {
-        boolean loaded = false;
-        try {
-            if (Files.exists(filePath)) {
-                String content = Files.readString(filePath);
-                replaceText(content);
-                rememberSavedDiskText(content);
-                loaded = true;
-            } else {
-                replaceText("");
-                rememberSavedDiskText("");
-            }
-
-            setSaveState(EditorSaveState.CLEAN);
-        } catch (IOException exception) {
-            Railroad.LOGGER.error("Failed to read file {}", filePath, exception);
-            replaceText("");
-            rememberSavedDiskText("");
-            setSaveState(EditorSaveState.CLEAN);
-        }
-
-        return loaded;
     }
 
     private void configureFontControls() {
@@ -1086,162 +965,20 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
     private void subscribeToChanges() {
         dirtySubscription = plainTextChanges().subscribe(_ -> {
             tabIndentation = null;
-            discardChangesOnClose = false;
-            if (documentStore != null) {
-                documentStore.latestVersion(documentId)
-                    .ifPresent(version -> editVersion.accumulateAndGet(version.value(), Math::max));
-            }
-
-            editVersion.incrementAndGet();
-            TextDocumentSnapshot snapshot = captureSnapshot();
-            pendingSnapshot.set(snapshot);
-            if (!applyingExternalReload) {
-                if (documentStore != null) {
-                    documentStore.publishOverlay(snapshot);
-                }
-
-                setSaveState(EditorSaveState.DIRTY);
-            }
+            fileBacking.contentChanged();
         });
 
         changeSubscription = multiPlainChanges()
             .successionEnds(CHANGE_DEBOUNCE)
             .subscribe(changes -> {
-                TextDocumentSnapshot snapshot = pendingSnapshot.get();
+                TextDocumentSnapshot snapshot = fileBacking.pendingSnapshot();
 
                 List<DocumentModifiedEvent.Change> diff = changes.stream()
                     .map(change -> buildChange(snapshot.text(), change))
                     .toList();
                 publishFileModifiedEvent(diff);
-
-                if (snapshot.version().value() != savedVersion.get()) {
-                    scheduleSave(snapshot);
-                }
+                fileBacking.requestAutosave(snapshot);
             });
-    }
-
-    private void scheduleSave(TextDocumentSnapshot snapshot) {
-        synchronized (saveLock) {
-            if (closed)
-                return;
-
-            if (pendingSaveTask != null) {
-                pendingSaveTask.cancel(false);
-            }
-
-            pendingSaveTask = SAVE_EXECUTOR.schedule(() -> {
-                synchronized (saveLock) {
-                    if (closed)
-                        return;
-
-                    persistSnapshot(snapshot);
-                }
-            }, SAVE_DELAY.toMillis(), TimeUnit.MILLISECONDS);
-        }
-    }
-
-    private boolean persistSnapshot(TextDocumentSnapshot savedSnapshot) {
-        if (backingReadFailed) {
-            updateAfterSave(editVersion.get(), EditorSaveState.ERROR);
-            return false;
-        }
-
-        if (savedSnapshot == null)
-            return true;
-
-        String snapshot = savedSnapshot.text();
-        long snapshotVersion = savedSnapshot.version().value();
-        // A cancelled task can already be waiting for saveLock behind a newer manual save.
-        if (snapshotVersion < savedVersion.get())
-            return true;
-
-        if (pendingExternalText != null)
-            return false;
-
-        if (backingFileMissing) {
-            updateAfterSave(snapshotVersion, EditorSaveState.ERROR);
-            Railroad.LOGGER.warn("Not saving {} because its backing file was deleted", filePath);
-            return false;
-        }
-
-        // The watcher can arrive after autosave, so also check disk before writing.
-
-        try {
-            if (Files.exists(filePath)) {
-                String disk = Files.readString(filePath);
-                if (!disk.equals(lastSavedText.get())) {
-                    queueExternalChange(disk);
-                    return false;
-                }
-            } else {
-                backingFileMissing = true;
-                updateAfterSave(snapshotVersion, EditorSaveState.ERROR);
-                return false;
-            }
-        } catch (IOException exception) {
-            updateAfterSave(snapshotVersion, EditorSaveState.ERROR);
-            Railroad.LOGGER.error("Failed to check file before saving {}", filePath, exception);
-            return false;
-        }
-
-        if (matchesLastSaved(snapshot)) {
-            savedVersion.set(snapshotVersion);
-            acknowledgeSavedSnapshot(savedSnapshot);
-            updateAfterSave(snapshotVersion, EditorSaveState.CLEAN);
-            return true;
-        }
-
-        updateForVersion(snapshotVersion, EditorSaveState.SAVING);
-        try {
-            Path parent = filePath.getParent();
-            if (parent != null) {
-                Files.createDirectories(parent);
-            }
-
-            String diskText = toDiskText(snapshot);
-            Files.writeString(filePath, diskText, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
-            lastSavedText.set(diskText);
-            savedVersion.set(snapshotVersion);
-            acknowledgeSavedSnapshot(savedSnapshot);
-            updateAfterSave(snapshotVersion, EditorSaveState.CLEAN);
-            Railroad.EVENT_BUS.publish(new DocumentEvent(document(), DocumentEvent.EventType.SAVED));
-            return true;
-        } catch (IOException | RuntimeException exception) {
-            updateAfterSave(snapshotVersion, EditorSaveState.ERROR);
-            Railroad.LOGGER.error("Failed to write file {}", filePath, exception);
-            return false;
-        }
-    }
-
-    private void acknowledgeSavedSnapshot(TextDocumentSnapshot savedSnapshot) {
-        DocumentStore store = documentStore;
-        if (store == null)
-            return;
-
-        for (int attempt = 0; attempt < 3; attempt++) {
-            DocumentState state = store.state(savedSnapshot.id()).orElse(null);
-            if (state == null || state.backing() == null || state.isStale()
-                || !(state.overlay() instanceof TextDocumentSnapshot overlay)
-                || !savedSnapshot.version().isAfter(state.backing().version()))
-                return;
-
-            try {
-                if (overlay.version().equals(savedSnapshot.version())) {
-                    if (!overlay.text().equals(savedSnapshot.text()))
-                        return;
-
-                    store.commitOverlay(savedSnapshot.id(), state.backing().version(), overlay.version());
-                } else if (overlay.version().isAfter(savedSnapshot.version())) {
-                    store.acknowledgeSavedRevision(savedSnapshot.id(), state.backing().version(), overlay.version(),
-                        savedSnapshot);
-                }
-
-                return;
-            } catch (IllegalStateException exception) {
-                Railroad.LOGGER.debug("Retrying save acknowledgement for {} because the document state changed",
-                    savedSnapshot.id(), exception);
-            }
-        }
     }
 
     /**
@@ -1249,20 +986,9 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
      *
      * @return true when persistence succeeds, or when an already closed editor is clean
      */
+    @Override
     public boolean saveNow() {
-        synchronized (saveLock) {
-            if (closed)
-                return saveState() == EditorSaveState.CLEAN;
-
-            if (pendingSaveTask != null) {
-                pendingSaveTask.cancel(false);
-                pendingSaveTask = null;
-            }
-
-            TextDocumentSnapshot snapshot = captureSnapshot();
-            pendingSnapshot.set(snapshot);
-            return persistSnapshot(snapshot);
-        }
+        return fileBacking.saveNow();
     }
 
     /**
@@ -1279,173 +1005,28 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
 
     /**
      * Writes the current contents to a new path, then lets the owner rebind its identity
-     * before changing the editor's location or announcing the save. A failing callback
-     * leaves the editor's previous location and saved baseline intact. The written
-     * destination is retained; filesystem writes are not rolled back.
-     * Call on the JavaFX thread. When the path is unchanged, this performs an ordinary
-     * save without calling the rebinding callback.
-     * For attached editors, changing paths requires the snapshot finalizer overload instead.
+     * before changing the editor's location or announcing the save. Call on the JavaFX thread.
      *
      * @param newPath destination file
      * @param rebindIdentity owner callback run after the write and before the editor switches paths
      * @return true when writing, rebinding, and updating the editor succeed
-     * @throws NullPointerException if either argument is {@code null}
+     * @see EditorFileBacking#saveAs(Path, Runnable)
      */
     public boolean saveAs(Path newPath, Runnable rebindIdentity) {
-        Objects.requireNonNull(rebindIdentity, "rebindIdentity");
-        Objects.requireNonNull(newPath, "newPath");
-        if (documentStore != null
-            && !filePath.toAbsolutePath().normalize().equals(newPath.toAbsolutePath().normalize())) {
-            Railroad.LOGGER.warn("Use the document owner's Save As transition for attached editor {}", filePath);
-            return false;
-        }
-
-        return saveAs(newPath, saved -> rebindIdentity.run());
+        return fileBacking.saveAs(newPath, rebindIdentity);
     }
 
-    /**
-     * Writes a destination and lets its owner finalize identity and store state using
-     * the exact persisted snapshot before this editor adopts its new saved location.
-     * A failing finalizer retains the original location and saved baseline.
-     * Once finalization succeeds, failures in watcher, UI, or event updates are logged
-     * separately and do not change the successful save result.
-     *
-     * @param newPath destination file
-     * @param finalizeSave owner transition, including any rollback of identity on failure
-     * @return whether persistence and finalization succeeded
-     */
-    public boolean saveAs(Path newPath, Consumer<TextDocumentSnapshot> finalizeSave) {
-        Objects.requireNonNull(finalizeSave, "finalizeSave");
-        Path normalizedPath = Objects.requireNonNull(newPath, "New path cannot be null")
-            .toAbsolutePath()
-            .normalize();
-        synchronized (saveLock) {
-            if (closed)
-                return false;
-
-            if (normalizedPath.equals(filePath.toAbsolutePath().normalize()))
-                return saveNow();
-
-            if (pendingSaveTask != null) {
-                pendingSaveTask.cancel(false);
-                pendingSaveTask = null;
-            }
-
-            String snapshot = getText();
-            long previousEditVersion = editVersion.get();
-            TextDocumentSnapshot previousPending = pendingSnapshot.get();
-            DocumentStore store = documentStore;
-            DocumentState state = store == null ? null : store.state(documentId).orElse(null);
-            if (state == null && store != null) {
-                store.latestVersion(documentId).ifPresent(version -> {
-                    if (version.value() >= editVersion.get()) {
-                        editVersion.set(version.next().value());
-                    }
-                });
-            }
-
-            if (state != null && (state.isStale() || state.backing() == null
-                || state.overlay() == null && state.backing() instanceof TextDocumentSnapshot backing
-                    && (!backing.text().equals(snapshot) || editVersion.get() != backing.version().value()))) {
-                long latestVersion = latestDocumentVersion();
-                if (state.backing() != null) {
-                    latestVersion = Math.max(latestVersion, state.backing().version().value());
-                }
-
-                if (state.overlay() != null) {
-                    latestVersion = Math.max(latestVersion, state.overlay().version().value());
-                }
-
-                editVersion.set(new DocumentVersion(latestVersion).next().value());
-                pendingSnapshot.set(captureSnapshot());
-            }
-
-            long snapshotVersion = editVersion.get();
-            DocumentUri uri = DocumentUri.fromPath(normalizedPath);
-            var savedSnapshot = new TextDocumentSnapshot(documentId, uri,
-                new DocumentVersion(snapshotVersion), languageId, DocumentOrigin.original(uri), snapshot,
-                StandardCharsets.UTF_8);
-            updateForVersion(snapshotVersion, EditorSaveState.SAVING);
-            String diskText = toDiskText(snapshot);
-            try {
-                Path parent = normalizedPath.getParent();
-                if (parent != null) {
-                    Files.createDirectories(parent);
-                }
-
-                Files.writeString(
-                    normalizedPath,
-                    diskText,
-                    StandardOpenOption.CREATE,
-                    StandardOpenOption.TRUNCATE_EXISTING);
-
-                finalizeSave.accept(savedSnapshot);
-            } catch (IOException | RuntimeException exception) {
-                if (editVersion.get() == snapshotVersion) {
-                    editVersion.set(previousEditVersion);
-                    pendingSnapshot.set(previousPending);
-                }
-
-                setSaveState(EditorSaveState.ERROR);
-                Railroad.LOGGER.error("Failed to write file {}", normalizedPath, exception);
-                return false;
-            }
-
-            filePath = normalizedPath;
-            backingReadFailed = false;
-            pendingExternalText = null;
-            backingFileMissing = false;
-            discardChangesOnClose = false;
-            lastSavedText.set(diskText);
-            pendingSnapshot.set(savedSnapshot);
-            savedVersion.set(snapshotVersion);
-            afterSaveAs("update save state", () -> updateAfterSave(snapshotVersion, EditorSaveState.CLEAN));
-            afterSaveAs("refresh the gutter", () -> JavaFXUtils.runOnApplicationThread(gutter::refresh));
-            afterSaveAs("close the external-change dialog", this::closeExternalChangeDialog);
-            afterSaveAs("restart the file watcher", this::restartExternalWatcher);
-            afterSaveAs("publish the save event",
-                () -> Railroad.EVENT_BUS.publish(new DocumentEvent(document(), DocumentEvent.EventType.SAVED)));
-            return true;
-        }
-    }
-
-    private void afterSaveAs(String action, Runnable update) {
-        try {
-            update.run();
-        } catch (RuntimeException exception) {
-            Railroad.LOGGER.warn("Saved {}, but could not {}", filePath, action, exception);
-        }
+    @Override
+    public boolean saveAs(Path newPath, Consumer<? super DocumentSnapshot> finalizeSave) {
+        return fileBacking.saveAs(newPath, finalizeSave);
     }
 
     /**
      * Prevents disposal from retrying a save after the user explicitly chose Discard.
      */
+    @Override
     public void discardChangesOnClose() {
-        synchronized (saveLock) {
-            discardChangesOnClose = true;
-            if (pendingSaveTask != null) {
-                pendingSaveTask.cancel(false);
-                pendingSaveTask = null;
-            }
-        }
-    }
-
-    private void updateForVersion(long version, EditorSaveState state) {
-        JavaFXUtils.runOnApplicationThread(() -> {
-            if (editVersion.get() == version) {
-                setSaveState(state);
-            }
-        });
-    }
-
-    private void updateAfterSave(long version, EditorSaveState currentVersionState) {
-        JavaFXUtils.runOnApplicationThread(() -> setSaveState(editVersion.get() == version
-            ? currentVersionState
-            : EditorSaveState.DIRTY));
-    }
-
-    private void setSaveState(EditorSaveState state) {
-        saveState.set(state);
+        fileBacking.discardChangesOnClose();
     }
 
     /**
@@ -1453,8 +1034,9 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
      *
      * @return current editor save state
      */
+    @Override
     public EditorSaveState saveState() {
-        return saveState.get();
+        return fileBacking.saveState();
     }
 
     /**
@@ -1462,8 +1044,9 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
      *
      * @return read-only observable save state
      */
+    @Override
     public ReadOnlyObjectProperty<EditorSaveState> saveStateProperty() {
-        return saveState.getReadOnlyProperty();
+        return fileBacking.saveStateProperty();
     }
 
     /**
@@ -1539,14 +1122,12 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
     }
 
     private void publishFileModifiedEvent(List<DocumentModifiedEvent.Change> changes) {
-        if (backingFileMissing)
+        if (fileBacking.isBackingFileMissing())
             return;
 
-        Railroad.EVENT_BUS.publish(new DocumentModifiedEvent(document(), changes));
-    }
-
-    private Document document() {
-        return new FileSystemDocument(filePath.getFileName().toString(), filePath, languageId);
+        Path path = getFilePath();
+        Railroad.EVENT_BUS.publish(new DocumentModifiedEvent(
+            new FileSystemDocument(path.getFileName().toString(), path, languageId), changes));
     }
 
     /**
@@ -1555,103 +1136,17 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
      *
      * @param newPath new backing-file path
      */
+    @Override
     public void rebind(Path newPath) {
-        Path normalizedPath = Objects.requireNonNull(newPath, "New path cannot be null")
-            .toAbsolutePath()
-            .normalize();
-        if (!Files.isRegularFile(normalizedPath))
-            throw new IllegalArgumentException("Invalid editor path: " + normalizedPath);
-
-        synchronized (saveLock) {
-            if (closed)
-                return;
-
-            if (pendingSaveTask != null) {
-                pendingSaveTask.cancel(false);
-                pendingSaveTask = null;
-            }
-
-            filePath = normalizedPath;
-            if (documentStore != null) {
-                documentStore.relocate(documentId, DocumentUri.fromPath(normalizedPath));
-            }
-
-            JavaFXUtils.runOnApplicationThread(gutter::refresh);
-            pendingExternalText = null;
-            closeExternalChangeDialog();
-            backingFileMissing = false;
-            String currentText = getText();
-            String disk = null;
-            boolean contentDirty;
-            try {
-                disk = Files.readString(normalizedPath);
-                contentDirty = !sameText(currentText, disk);
-            } catch (IOException exception) {
-                contentDirty = true;
-                Railroad.LOGGER.warn("Failed to verify renamed editor file {}", normalizedPath, exception);
-            }
-
-            if (contentDirty && editVersion.get() == savedVersion.get()) {
-                editVersion.incrementAndGet();
-            }
-
-            if (!contentDirty) {
-                rememberSavedDiskText(disk);
-                savedVersion.set(editVersion.get());
-            }
-
-            setSaveState(contentDirty ? EditorSaveState.DIRTY : EditorSaveState.CLEAN);
-            TextDocumentSnapshot snapshot = captureSnapshot();
-            pendingSnapshot.set(snapshot);
-            restartExternalWatcher();
-            if (contentDirty) {
-                scheduleSave(snapshot);
-            }
-        }
+        fileBacking.rebind(newPath);
     }
 
     /**
      * Marks a deleted backing file without discarding the editor's in-memory text.
      */
+    @Override
     public void markBackingFileDeleted() {
-        synchronized (saveLock) {
-            if (closed)
-                return;
-
-            backingFileMissing = true;
-            pendingExternalText = null;
-            closeExternalChangeDialog();
-            if (editVersion.get() == savedVersion.get()) {
-                editVersion.incrementAndGet();
-            }
-
-            DocumentStore store = documentStore;
-            DocumentState state = store != null ? store.state(documentId).orElse(null) : null;
-            if (state != null && state.overlay() instanceof TextDocumentSnapshot overlay
-                && overlay.text().equals(getText())) {
-                editVersion.accumulateAndGet(overlay.version().value(), Math::max);
-            }
-
-            if (state != null && state.backing() != null && state.overlay() == null) {
-                editVersion.accumulateAndGet(state.backing().version().next().value(), Math::max);
-            }
-
-            setSaveState(EditorSaveState.ERROR);
-            TextDocumentSnapshot snapshot = captureSnapshot();
-            pendingSnapshot.set(snapshot);
-            if (state != null && state.backing() != null) {
-                if (state.overlay() == null) {
-                    store.publishOverlay(snapshot);
-                }
-
-                store.removeBacking(documentId, state.backing().version());
-            }
-
-            if (pendingSaveTask != null) {
-                pendingSaveTask.cancel(false);
-                pendingSaveTask = null;
-            }
-        }
+        fileBacking.markBackingFileDeleted();
     }
 
     /**
@@ -1659,172 +1154,16 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
      *
      * @return true when the backing file is marked missing
      */
+    @Override
     public boolean isBackingFileMissing() {
-        return backingFileMissing;
+        return fileBacking.isBackingFileMissing();
     }
 
-    private void startExternalWatcher() {
-        Path watchedPath = filePath;
-        Path parent = watchedPath.getParent();
-        if (parent == null)
-            return;
-
-        try {
-            WatchService newWatchService = parent.getFileSystem().newWatchService();
-            parent.register(newWatchService,
-                StandardWatchEventKinds.ENTRY_MODIFY,
-                StandardWatchEventKinds.ENTRY_DELETE,
-                StandardWatchEventKinds.ENTRY_CREATE);
-            watchService = newWatchService;
-            watcherExecutor.submit(() -> watchLoop(newWatchService, watchedPath));
-        } catch (IOException exception) {
-            Railroad.LOGGER.error("Failed to start watch service for {}", watchedPath, exception);
-            return;
-        }
-    }
-
-    private void restartExternalWatcher() {
-        WatchService previousWatchService = watchService;
-        watchService = null;
-        if (previousWatchService != null) {
-            try {
-                previousWatchService.close();
-            } catch (IOException exception) {
-                Railroad.LOGGER.warn("Failed to stop watcher for {}", filePath, exception);
-            }
-        }
-
-        startExternalWatcher();
-    }
-
-    private void watchLoop(WatchService activeWatchService, Path watchedPath) {
-        try {
-            while (!Thread.currentThread().isInterrupted()) {
-                WatchKey key = activeWatchService.take();
-                for (WatchEvent<?> event : key.pollEvents()) {
-                    WatchEvent.Kind<?> kind = event.kind();
-                    if (kind == StandardWatchEventKinds.OVERFLOW)
-                        continue;
-
-                    Path changed = (Path) event.context();
-                    if (changed != null && changed.equals(watchedPath.getFileName())) {
-                        handleExternalChange(watchedPath);
-                    }
-                }
-
-                if (!key.reset())
-                    break;
-            }
-        } catch (InterruptedException _) {
-            Thread.currentThread().interrupt();
-        } catch (ClosedWatchServiceException _) {
-        }
-    }
-
-    private void handleExternalChange(Path watchedPath) {
-        synchronized (saveLock) {
-            if (closed || !filePath.equals(watchedPath))
-                return;
-
-            try {
-                // Inspect the current file, including delete/create pairs from atomic saves.
-                if (!Files.exists(watchedPath)) {
-                    backingFileMissing = true;
-                    Platform.runLater(() -> {
-                        if (filePath.equals(watchedPath) && !Files.exists(watchedPath)) {
-                            markBackingFileDeleted();
-                        }
-                    });
-
-                    return;
-                }
-
-                String disk = Files.readString(watchedPath);
-                boolean wasMissing = backingFileMissing;
-                backingFileMissing = false;
-                if (wasMissing || pendingExternalText != null || !disk.equals(lastSavedText.get())) {
-                    queueExternalChange(disk);
-                }
-            } catch (IOException exception) {
-                Railroad.LOGGER.error("Failed to reload file {}", watchedPath, exception);
-            }
-        }
-    }
-
-    private void queueExternalChange(String disk) {
-        if (disk.equals(pendingExternalText))
-            return;
-
-        boolean alreadyQueued = pendingExternalText != null;
-        pendingExternalText = disk;
-        if (pendingSaveTask != null) {
-            pendingSaveTask.cancel(false);
-            pendingSaveTask = null;
-        }
-
-        if (!alreadyQueued || displayedExternalText != null) {
-            Path changedPath = filePath;
-            Platform.runLater(() -> processExternalChange(changedPath));
-        }
-    }
-
-    private void processExternalChange(Path changedPath) {
-        synchronized (saveLock) {
-            if (closed || !filePath.equals(changedPath) || pendingExternalText == null)
-                return;
-
-            String disk = pendingExternalText;
-            if (disk.equals(getText()) || (!hasUnsavedChanges() && displayedExternalText == null)) {
-                if (disk.equals(getText()) && documentStore != null
-                    && documentStore.state(documentId).map(state -> state.overlay() != null).orElse(false)) {
-                    publishExternalBacking(disk);
-                }
-
-                reloadExternalText(disk);
-            } else {
-                publishExternalBacking(disk);
-                setSaveState(EditorSaveState.DIRTY);
-                displayedExternalText = disk;
-                showExternalChangeDialog(disk);
-            }
-        }
-    }
-
-    private long latestDocumentVersion() {
-        DocumentStore store = documentStore;
-        return Math.max(editVersion.get(), store == null
-            ? 0
-            : store.latestVersion(documentId).map(DocumentVersion::value).orElse(0L));
-    }
-
-    private void publishExternalBacking(String disk) {
-        DocumentStore store = documentStore;
-        if (store == null)
-            return;
-
-        DocumentState state = store.state(documentId).orElse(null);
-        if (state != null && state.backing() instanceof TextDocumentSnapshot backing && disk.equals(backing.text()))
-            return;
-
-        long latestVersion = latestDocumentVersion();
-        if (state != null) {
-            if (state.backing() != null) {
-                latestVersion = Math.max(latestVersion, state.backing().version().value());
-            }
-
-            if (state.overlay() != null) {
-                latestVersion = Math.max(latestVersion, state.overlay().version().value());
-            }
-        }
-
-        DocumentVersion externalVersion = new DocumentVersion(latestVersion).next();
-        DocumentUri uri = DocumentUri.fromPath(filePath);
-        var externalSnapshot = new TextDocumentSnapshot(documentId, uri, externalVersion, languageId,
-            DocumentOrigin.original(uri), disk, StandardCharsets.UTF_8);
-        store.publishBacking(externalSnapshot);
-        editVersion.accumulateAndGet(externalVersion.value(), Math::max);
-    }
-
+    /**
+     * Presents a conflict between unsaved editor text and changed disk text.
+     *
+     * @param disk current disk text
+     */
     protected void showExternalChangeDialog(String disk) {
         if (externalChangeDialog == null) {
             externalChangeDialog = new ExternalChangeDialog(this, () -> resolveExternalChange(true),
@@ -1839,171 +1178,28 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
      *
      * @return true when external text is pending
      */
+    @Override
     public boolean hasPendingExternalChange() {
-        synchronized (saveLock) {
-            return pendingExternalText != null;
-        }
+        return fileBacking.hasPendingExternalChange();
     }
 
+    /**
+     * Resolves a presented external change by reloading the disk text or keeping and saving the editor text.
+     *
+     * @param reload whether to reload the disk text
+     */
     protected void resolveExternalChange(boolean reload) {
-        synchronized (saveLock) {
-            if (closed || pendingExternalText == null)
-                return;
-
-            try {
-                String disk = Files.readString(filePath);
-                // A choice only applies to the disk version the user has been shown.
-                backingReadFailed = false;
-                if (!disk.equals(displayedExternalText)) {
-                    pendingExternalText = disk;
-                    publishExternalBacking(disk);
-                    displayedExternalText = disk;
-                    showExternalChangeDialog(disk);
-                    return;
-                }
-
-                if (reload) {
-                    DocumentStore store = documentStore;
-                    DocumentState state = store != null ? store.state(documentId).orElse(null) : null;
-                    TextDocumentSnapshot restoredBacking = null;
-                    if (state != null && state.backing() instanceof TextDocumentSnapshot backing
-                        && state.overlay() != null) {
-                        long latestVersion = Math.max(latestDocumentVersion(),
-                            Math.max(backing.version().value(), state.overlay().version().value()));
-                        DocumentVersion restoredVersion = new DocumentVersion(latestVersion).next();
-                        restoredBacking = new TextDocumentSnapshot(backing.id(), backing.uri(), restoredVersion,
-                            backing.languageId(), backing.origin(), disk, backing.encoding());
-                        store.discardOverlay(documentId, backing.version(), state.overlay().version(), restoredBacking);
-                    }
-
-                    reloadExternalText(disk, restoredBacking);
-                } else {
-                    DocumentStore store = documentStore;
-                    DocumentState state = store != null ? store.state(documentId).orElse(null) : null;
-                    if (state != null && state.backing() != null && state.overlay() != null) {
-                        long latestVersion = Math.max(latestDocumentVersion(),
-                            Math.max(state.backing().version().value(), state.overlay().version().value()));
-                        DocumentVersion reconciledVersion = new DocumentVersion(latestVersion).next();
-                        TextDocumentSnapshot localSnapshot = captureSnapshot();
-                        var reconciledOverlay = new TextDocumentSnapshot(localSnapshot.id(), localSnapshot.uri(),
-                            reconciledVersion, localSnapshot.languageId(), localSnapshot.origin(), localSnapshot.text(),
-                            localSnapshot.encoding());
-                        store.reconcileOverlay(documentId, state.backing().version(), state.overlay().version(),
-                            reconciledOverlay);
-                        editVersion.set(reconciledVersion.value());
-                        pendingSnapshot.set(reconciledOverlay);
-                    }
-
-                    rememberSavedDiskText(disk);
-                    pendingExternalText = null;
-                    closeExternalChangeDialog();
-                    saveNow();
-                }
-            } catch (IOException exception) {
-                Railroad.LOGGER.error("Failed to resolve external change for {}", filePath, exception);
-                if (Files.notExists(filePath)) {
-                    markBackingFileDeleted();
-                } else if (externalChangeDialog != null) {
-                    externalChangeDialog.showReadError();
-                }
-            }
-        }
-    }
-
-    private void reloadExternalText(String disk) {
-        reloadExternalText(disk, null);
-    }
-
-    private void reloadExternalText(String disk, TextDocumentSnapshot restoredBacking) {
-        backingReadFailed = false;
-        if (pendingSaveTask != null) {
-            pendingSaveTask.cancel(false);
-            pendingSaveTask = null;
-        }
-
-        DocumentStore store = documentStore;
-        DocumentState state = store != null ? store.state(documentId).orElse(null) : null;
-        if (restoredBacking == null && state != null && state.overlay() != null
-            && state.backing() instanceof TextDocumentSnapshot backing && backing.text().equals(disk)
-            && getText().equals(disk)) {
-            long latestVersion = Math.max(latestDocumentVersion(),
-                Math.max(backing.version().value(), state.overlay().version().value()));
-            restoredBacking = new TextDocumentSnapshot(backing.id(), backing.uri(),
-                new DocumentVersion(latestVersion).next(),
-                backing.languageId(), backing.origin(), disk, backing.encoding());
-            store.discardOverlay(documentId, backing.version(), state.overlay().version(), restoredBacking);
-        }
-
-        boolean cleanReload = restoredBacking == null && !hasUnsavedChanges()
-            && (state == null || state.overlay() == null);
-        if (cleanReload && state != null && state.backing() instanceof TextDocumentSnapshot backing
-            && backing.text().equals(disk) && backing.uri().equals(DocumentUri.fromPath(filePath))) {
-            restoredBacking = backing;
-            cleanReload = false;
-        }
-
-        int caret = getCaretPosition();
-        if (!getText().equals(disk)) {
-            applyingExternalReload = true;
-            try {
-                replaceText(disk);
-            } finally {
-                applyingExternalReload = false;
-            }
-
-            if (cleanReload && state != null && state.backing() != null) {
-                editVersion.accumulateAndGet(state.backing().version().next().value(), Math::max);
-            }
-
-            moveTo(Math.min(caret, getLength()));
-        }
-
-        if (restoredBacking != null && !restoredBacking.text().equals(getText())) {
-            // RichTextFX normalizes line endings; that content requires its own canonical revision.
-            editVersion.set(new DocumentVersion(latestDocumentVersion()).next().value());
-            restoredBacking = captureSnapshot();
-            if (store != null) {
-                store.publishBacking(restoredBacking);
-            }
-        } else if (restoredBacking != null) {
-            editVersion.set(restoredBacking.version().value());
-        }
-
-        TextDocumentSnapshot snapshot = restoredBacking != null ? restoredBacking : captureSnapshot();
-        if (cleanReload && store != null) {
-            store.publishBacking(snapshot);
-        }
-
-        rememberSavedDiskText(disk);
-        pendingSnapshot.set(snapshot);
-        pendingExternalText = null;
-        backingFileMissing = false;
-        markCurrentVersionSaved();
-        closeExternalChangeDialog();
+        fileBacking.resolveExternalChange(reload);
     }
 
     private void closeExternalChangeDialog() {
-        displayedExternalText = null;
         if (externalChangeDialog != null) {
             externalChangeDialog.close();
             externalChangeDialog = null;
         }
     }
 
-    private boolean hasUnsavedChanges() {
-        return editVersion.get() != savedVersion.get();
-    }
-
-    private void rememberSavedDiskText(String disk) {
-        lastSavedText.set(disk);
-        lineSeparator = detectLineSeparator(disk);
-    }
-
     // RichTextFX stores every line terminator as '\n', so editor text never matches CRLF disk text exactly.
-
-    private boolean matchesLastSaved(String editorText) {
-        return sameText(editorText, lastSavedText.get());
-    }
 
     private String toDiskText(String editorText) {
         String separator = lineSeparator;
@@ -2031,9 +1227,95 @@ public class TextEditorPane extends CodeArea implements AutoCloseable {
         return "\n";
     }
 
-    private void markCurrentVersionSaved() {
-        savedVersion.set(editVersion.get());
-        setSaveState(EditorSaveState.CLEAN);
+    private final class TextBackingHost implements EditorFileBacking.Host<String, TextDocumentSnapshot> {
+        @Override
+        public String read(Path path) throws IOException {
+            return Files.readString(path);
+        }
+
+        @Override
+        public String write(Path path, String content) throws IOException {
+            String diskText = toDiskText(content);
+            Files.writeString(path, diskText, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
+            return diskText;
+        }
+
+        @Override
+        public String content() {
+            return getText();
+        }
+
+        @Override
+        public void replaceContent(String content) {
+            int caret = getCaretPosition();
+            replaceText(content);
+            moveTo(Math.min(caret, getLength()));
+        }
+
+        @Override
+        public boolean same(String first, String second) {
+            return first.equals(second);
+        }
+
+        @Override
+        public boolean equivalent(String first, String second) {
+            return sameText(first, second);
+        }
+
+        @Override
+        public void baselineChanged(String disk) {
+            lineSeparator = detectLineSeparator(disk);
+        }
+
+        @Override
+        public TextDocumentSnapshot snapshot(
+            DocumentId id,
+            DocumentUri uri,
+            DocumentVersion version,
+            String languageId,
+            String content
+        ) {
+            return new TextDocumentSnapshot(id, uri, version, languageId, DocumentOrigin.original(uri), content,
+                StandardCharsets.UTF_8);
+        }
+
+        @Override
+        public TextDocumentSnapshot revise(TextDocumentSnapshot snapshot, DocumentVersion version, String content) {
+            return new TextDocumentSnapshot(snapshot.id(), snapshot.uri(), version, snapshot.languageId(),
+                snapshot.origin(), content, snapshot.encoding());
+        }
+
+        @Override
+        public TextDocumentSnapshot cast(DocumentSnapshot snapshot) {
+            return snapshot instanceof TextDocumentSnapshot text ? text : null;
+        }
+
+        @Override
+        public String content(TextDocumentSnapshot snapshot) {
+            return snapshot.text();
+        }
+
+        @Override
+        public void showExternalChange(String disk) {
+            showExternalChangeDialog(disk);
+        }
+
+        @Override
+        public void closeExternalChange() {
+            closeExternalChangeDialog();
+        }
+
+        @Override
+        public void externalChangeReadFailed() {
+            if (externalChangeDialog != null) {
+                externalChangeDialog.showReadError();
+            }
+        }
+
+        @Override
+        public void relocated() {
+            JavaFXUtils.runOnApplicationThread(gutter::refresh);
+        }
     }
 
     private static DocumentModifiedEvent.Change buildChange(String text, PlainTextChange change) {

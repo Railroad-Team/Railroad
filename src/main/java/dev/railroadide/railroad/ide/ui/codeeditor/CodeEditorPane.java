@@ -1847,7 +1847,7 @@ public class CodeEditorPane extends TextEditorPane {
 
     private void showDiagnosticPopup(EditorDiagnostic<?> diagnostic, double screenX, double screenY) {
         diagnosticPopup.getContent().clear();
-        diagnosticPopup.getContent().add(new DiagnosticPane(diagnostic, filePath));
+        diagnosticPopup.getContent().add(new DiagnosticPane(diagnostic, getFilePath()));
         diagnosticPopup.show(this, screenX, screenY);
     }
 

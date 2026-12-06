@@ -6,6 +6,7 @@ import dev.railroadide.railroad.Services;
 import dev.railroadide.railroad.ide.WorkspaceModes;
 import dev.railroadide.railroad.ide.language.LanguageSupports;
 import dev.railroadide.railroad.ide.sst.document.api.*;
+import dev.railroadide.railroad.ide.ui.editor.EditorFileBacking;
 import dev.railroadide.railroad.ide.ui.MarkdownPreviewPane;
 import dev.railroadide.railroad.ide.ui.editor.EditorTab;
 import dev.railroadide.railroad.ide.ui.editor.EditorTabManager;
@@ -539,9 +540,9 @@ public class TextEditorAccessConformanceTest {
                 TextDocumentSnapshot snapshot = access.snapshot();
                 Files.writeString(editor.getFilePath(), disk);
                 invokeExternalChange(editor);
-                Method process = TextEditorPane.class.getDeclaredMethod("processExternalChange", Path.class);
+                Method process = EditorFileBacking.class.getDeclaredMethod("processExternalChange", Path.class);
                 process.setAccessible(true);
-                process.invoke(editor, editor.getFilePath());
+                process.invoke(editor.fileBacking(), editor.getFilePath());
                 assertTrue(editor.hasPendingExternalChange());
                 assertTrue(store().state(snapshot.id()).orElseThrow().isStale());
                 received.clear();
@@ -717,9 +718,7 @@ public class TextEditorAccessConformanceTest {
                         }
                     }));
 
-                Method schedule = TextEditorPane.class.getDeclaredMethod("scheduleSave", TextDocumentSnapshot.class);
-                schedule.setAccessible(true);
-                schedule.invoke(editor, snapshot);
+                editor.fileBacking().requestAutosave(snapshot);
                 return snapshot;
             });
 
@@ -753,9 +752,7 @@ public class TextEditorAccessConformanceTest {
     public void rechecksClosureAfterWaitingForTheOwnershipLock() throws Exception {
         TextEditorPane editor = createStandalone("original");
         TextDocumentSnapshot expected = onFxThread(() -> editor.textEditorAccess().snapshot());
-        Field field = TextEditorPane.class.getDeclaredField("saveLock");
-        field.setAccessible(true);
-        Object saveLock = field.get(editor);
+        Object saveLock = editor.fileBacking().lock();
         var lockHeld = new CountDownLatch(1);
         var closeNow = new CountDownLatch(1);
         var applyStarted = new CountDownLatch(1);
@@ -843,9 +840,9 @@ public class TextEditorAccessConformanceTest {
     }
 
     private static void invokeExternalChange(TextEditorPane editor) throws ReflectiveOperationException {
-        Method method = TextEditorPane.class.getDeclaredMethod("handleExternalChange", Path.class);
+        Method method = EditorFileBacking.class.getDeclaredMethod("handleExternalChange", Path.class);
         method.setAccessible(true);
-        method.invoke(editor, editor.getFilePath());
+        method.invoke(editor.fileBacking(), editor.getFilePath());
     }
 
     private static void disableDebouncedAutosave(TextEditorPane editor) throws ReflectiveOperationException {

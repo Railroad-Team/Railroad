@@ -808,7 +808,7 @@ public class EditorTabManager {
             return null;
         }
 
-        initializeEditor(editorOpenView.activeEditor(), identity);
+        initializeEditor(editorOpenView.fileEditor(), identity);
         editorOpenView.observeSourceEditor(current -> {
             initializeEditor(current, Services.IDE_STATE.findDocumentIdentity(document.getUri()).orElse(identity));
             if (Services.IDE_STATE.getActiveDocument() == document) {
@@ -878,13 +878,15 @@ public class EditorTabManager {
         return editorTab;
     }
 
-    private void initializeEditor(TextEditorPane editor, DocumentIdentity identity) {
+    private void initializeEditor(FileBackedEditor editor, DocumentIdentity identity) {
         if (editor != null) {
             Services.IDE_STATE.getDocumentStore().ifPresent(store -> {
                 DocumentState retainedState = store.state(identity.id()).orElse(null);
+                ContentKind contentKind = editor.captureSnapshot().contentKind();
                 if (!editor.isInitialContentLoaded()) {
-                    if (retainedState != null && retainedState.overlay() instanceof TextDocumentSnapshot draft) {
-                        editor.restoreOverlay(draft,
+                    if (retainedState != null && retainedState.overlay() != null
+                        && retainedState.overlay().contentKind() == contentKind) {
+                        editor.restoreOverlay(retainedState.overlay(),
                             retainedState.backing() == null ? null : retainedState.backing().version(),
                             retainedState.isStale());
                     }
@@ -893,22 +895,22 @@ public class EditorTabManager {
                     return;
                 }
 
-                TextDocumentSnapshot loaded = editor.captureSnapshot();
+                DocumentSnapshot loaded = editor.captureSnapshot();
                 DocumentState state = store.state(identity.id()).orElse(null);
-                if (state != null && state.overlay() instanceof TextDocumentSnapshot) {
-                    if (!(state.backing() instanceof TextDocumentSnapshot backing)
-                        || !backing.text().equals(loaded.text()) || !backing.uri().equals(loaded.uri())) {
+                if (state != null && state.overlay() != null && state.overlay().contentKind() == contentKind) {
+                    if (state.backing() == null || !state.backing().hasSameContent(loaded)
+                        || !state.backing().uri().equals(loaded.uri())) {
                         editor.restoreSavedVersion(store.latestVersion(identity.id()).orElse(loaded.version()).next());
                         store.publishBacking(editor.captureSnapshot());
                     }
 
                     store.relocate(identity.id(), loaded.uri());
                     DocumentState retained = store.state(identity.id()).orElseThrow();
-                    editor.restoreOverlay((TextDocumentSnapshot) retained.overlay(), retained.backing().version(),
-                        retained.isStale());
-                } else if (state != null && state.overlay() == null
-                    && state.backing() instanceof TextDocumentSnapshot backing) {
-                    if (backing.text().equals(loaded.text()) && backing.uri().equals(loaded.uri())) {
+                    editor.restoreOverlay(retained.overlay(), retained.backing().version(), retained.isStale());
+                } else if (state != null && state.overlay() == null && state.backing() != null
+                    && state.backing().contentKind() == contentKind) {
+                    DocumentSnapshot backing = state.backing();
+                    if (backing.hasSameContent(loaded) && backing.uri().equals(loaded.uri())) {
                         editor.restoreSavedVersion(backing.version());
                     } else {
                         editor.restoreSavedVersion(store.latestVersion(identity.id()).orElse(backing.version()).next());
@@ -1747,7 +1749,7 @@ public class EditorTabManager {
         if (editorTab == null)
             return false;
 
-        TextEditorPane editor = editorTab.view().activeEditor();
+        FileBackedEditor editor = editorTab.view().fileEditor();
         if (editor == null)
             return false;
 
@@ -1812,7 +1814,7 @@ public class EditorTabManager {
         openTabs.values().stream()
             .filter(EditorTab::dirty)
             .forEach(tab -> {
-                TextEditorPane editor = tab.view().activeEditor();
+                FileBackedEditor editor = tab.view().fileEditor();
                 if (editor != null) {
                     editor.discardChangesOnClose();
                     discardApprovedTabs.add(tab);
@@ -1821,7 +1823,7 @@ public class EditorTabManager {
     }
 
     private boolean save(EditorTab editorTab) {
-        TextEditorPane editor = editorTab.view().activeEditor();
+        FileBackedEditor editor = editorTab.view().fileEditor();
         return editor == null || editor.saveNow();
     }
 
@@ -1970,7 +1972,7 @@ public class EditorTabManager {
             EditorViewState.capture(editorTab.view().activeEditor()));
     }
 
-    private void closeRemovedEditor(TextEditorPane editor) {
+    private void closeRemovedEditor(FileBackedEditor editor) {
         try {
             editor.close();
         } catch (RuntimeException exception) {
@@ -1982,7 +1984,9 @@ public class EditorTabManager {
             editor.closeRetainingDraft();
         }
 
-        editor.dispose();
+        if (editor instanceof TextEditorPane textEditor) {
+            textEditor.dispose();
+        }
     }
 
     /**
@@ -1996,7 +2000,7 @@ public class EditorTabManager {
         List<EditorTab> closing = List.copyOf(openTabs.values());
         for (EditorTab editorTab : closing) {
             if (!discardApprovedTabs.contains(editorTab) && editorTab.dirty() && !save(editorTab)) {
-                TextEditorPane editor = editorTab.view().activeEditor();
+                FileBackedEditor editor = editorTab.view().fileEditor();
                 if (editor == null || !editor.hasPendingExternalChange()) {
                     showFailedCloseDialog(editorTab);
                 }
@@ -2009,7 +2013,7 @@ public class EditorTabManager {
             return false;
 
         for (EditorTab editorTab : closing) {
-            TextEditorPane editor = editorTab.view().activeEditor();
+            FileBackedEditor editor = editorTab.view().fileEditor();
             if (editor != null) {
                 if (discardApprovedTabs.contains(editorTab)) {
                     editor.close();
@@ -2028,7 +2032,7 @@ public class EditorTabManager {
         if (!openTabs.containsKey(editorTab.documentId()))
             return;
 
-        TextEditorPane editor = editorTab.view().activeEditor();
+        FileBackedEditor editor = editorTab.view().fileEditor();
         if (editor != null) {
             closeRemovedEditor(editor);
         }
@@ -2105,13 +2109,14 @@ public class EditorTabManager {
     }
 
     private void handleCloseRequest(EditorTab editorTab, Event event) {
-        if (editorTab.view().activeEditor() != null && editorTab.view().activeEditor().isEditorClosed())
+        FileBackedEditor fileEditor = editorTab.view().fileEditor();
+        if (fileEditor != null && fileEditor.isEditorClosed())
             return;
 
         if (discardApprovedTabs.remove(editorTab)) {
             rememberTabClose(editorTab);
-            if (editorTab.view().activeEditor() != null) {
-                editorTab.view().activeEditor().close();
+            if (fileEditor != null) {
+                fileEditor.close();
             }
 
             return;
@@ -2119,7 +2124,7 @@ public class EditorTabManager {
 
         if (editorTab.dirty() && !save(editorTab)) {
             event.consume();
-            TextEditorPane editor = editorTab.view().activeEditor();
+            FileBackedEditor editor = editorTab.view().fileEditor();
             if (editor == null || !editor.hasPendingExternalChange()) {
                 showFailedCloseDialog(editorTab);
             }
@@ -2127,7 +2132,7 @@ public class EditorTabManager {
             return;
         }
 
-        TextEditorPane editor = editorTab.view().activeEditor();
+        FileBackedEditor editor = editorTab.view().fileEditor();
         if (editor != null) {
             editor.close();
             if (!editor.isEditorClosed()) {
@@ -2178,7 +2183,7 @@ public class EditorTabManager {
         });
 
         discardButton.setOnAction(_ -> {
-            TextEditorPane editor = editorTab.view().activeEditor();
+            FileBackedEditor editor = editorTab.view().fileEditor();
             if (editor != null) {
                 editor.discardChangesOnClose();
             }
@@ -2244,8 +2249,9 @@ public class EditorTabManager {
             fileSystemDocument.rebind(normalizedNewPath);
         }
 
-        if (editorTab.view().activeEditor() != null) {
-            editorTab.view().activeEditor().rebind(normalizedNewPath);
+        FileBackedEditor editor = editorTab.view().fileEditor();
+        if (editor != null) {
+            editor.rebind(normalizedNewPath);
         }
 
         editorTab.rebind(reboundIdentity, normalizedNewPath);
@@ -2270,8 +2276,9 @@ public class EditorTabManager {
             return;
 
         Runnable update = () -> findOpen(deletedPath.get()).ifPresent(editorTab -> {
-            if (editorTab.view().activeEditor() != null) {
-                editorTab.view().activeEditor().markBackingFileDeleted();
+            FileBackedEditor editor = editorTab.view().fileEditor();
+            if (editor != null) {
+                editor.markBackingFileDeleted();
             }
         });
 
@@ -2316,7 +2323,7 @@ public class EditorTabManager {
 
     private void resetTracking() {
         for (EditorTab tab : List.copyOf(openTabs.values())) {
-            TextEditorPane editor = tab.view().activeEditor();
+            FileBackedEditor editor = tab.view().fileEditor();
             if (editor != null) {
                 closeRemovedEditor(editor);
             }

@@ -414,9 +414,9 @@ public class EditorTabManagerDocumentStoreTest {
             markdown.set((MarkdownPreviewPane) tab.view().content());
             markdown.get().applyLayout(MarkdownPreviewPane.MarkdownLayoutType.PREVIEW);
             Files.writeString(file, "# Clean external reload");
-            Method handleExternal = TextEditorPane.class.getDeclaredMethod("handleExternalChange", Path.class);
+            Method handleExternal = EditorFileBacking.class.getDeclaredMethod("handleExternalChange", Path.class);
             handleExternal.setAccessible(true);
-            handleExternal.invoke(source, file);
+            handleExternal.invoke(source.fileBacking(), file);
             return null;
         });
 
@@ -426,9 +426,9 @@ public class EditorTabManagerDocumentStoreTest {
             TextEditorPane source = tab.view().activeEditor();
             source.replaceText("# Unsaved source");
             draft.set(tab.view().textEditor().orElseThrow().snapshot());
-            Method publishExternal = TextEditorPane.class.getDeclaredMethod("publishExternalBacking", String.class);
+            Method publishExternal = EditorFileBacking.class.getDeclaredMethod("publishExternalBacking", Object.class);
             publishExternal.setAccessible(true);
-            publishExternal.invoke(source, "# Different external backing");
+            publishExternal.invoke(source.fileBacking(), "# Different external backing");
             assertTrue(source.captureSnapshot().version().isAfter(draft.get().version()));
             assertSame(draft.get(), tab.view().textEditor().orElseThrow().snapshot());
             return null;
@@ -635,9 +635,9 @@ public class EditorTabManagerDocumentStoreTest {
                 }
             };
 
-            Field watcherField = TextEditorPane.class.getDeclaredField("watcherExecutor");
+            Field watcherField = EditorFileBacking.class.getDeclaredField("watcherExecutor");
             watcherField.setAccessible(true);
-            ExecutorService watcher = (ExecutorService) watcherField.get(editor);
+            ExecutorService watcher = (ExecutorService) watcherField.get(editor.fileBacking());
             Field storeField = Services.IDE_STATE.getClass().getDeclaredField("documentStore");
             storeField.setAccessible(true);
             DocumentStore injectingStore = (DocumentStore) Proxy.newProxyInstance(DocumentStore.class.getClassLoader(),
@@ -774,9 +774,9 @@ public class EditorTabManagerDocumentStoreTest {
             Event.fireEvent(tab.tab(), new Event(tab.tab(), tab.tab(), Tab.CLOSED_EVENT));
             assertTrue(editor.isEditorClosed());
             assertSame(before.overlay(), store.state(tab.documentId()).orElseThrow().overlay());
-            Field watcher = TextEditorPane.class.getDeclaredField("watcherExecutor");
+            Field watcher = EditorFileBacking.class.getDeclaredField("watcherExecutor");
             watcher.setAccessible(true);
-            assertTrue(((ExecutorService) watcher.get(editor)).isShutdown());
+            assertTrue(((ExecutorService) watcher.get(editor.fileBacking())).isShutdown());
             Field requests = CodeEditorPane.class.getDeclaredField("featureRequests");
             requests.setAccessible(true);
             SstScheduler.Scope scope = (SstScheduler.Scope) requests.get(editor);
@@ -1304,10 +1304,10 @@ public class EditorTabManagerDocumentStoreTest {
             disableDebouncedAutosave(editor);
             editor.replaceText(text);
             Files.writeString(file, text);
-            Method handler = TextEditorPane.class.getDeclaredMethod("handleExternalChange",
+            Method handler = EditorFileBacking.class.getDeclaredMethod("handleExternalChange",
                 Path.class);
             handler.setAccessible(true);
-            handler.invoke(editor, file);
+            handler.invoke(editor.fileBacking(), file);
             return null;
         });
 
@@ -1617,10 +1617,10 @@ public class EditorTabManagerDocumentStoreTest {
                 assertFalse(state.isStale());
 
                 Files.writeString(file, externalText);
-                Method handleExternalChange = TextEditorPane.class.getDeclaredMethod("handleExternalChange",
+                Method handleExternalChange = EditorFileBacking.class.getDeclaredMethod("handleExternalChange",
                     Path.class);
                 handleExternalChange.setAccessible(true);
-                handleExternalChange.invoke(editor, file);
+                handleExternalChange.invoke(editor.fileBacking(), file);
                 return state;
             });
 
@@ -1650,15 +1650,15 @@ public class EditorTabManagerDocumentStoreTest {
                 WorkspaceSnapshot conflictedWorkspace = store.capture();
                 DocumentVersion editorVersion = editor.captureSnapshot().version();
                 assertTrue(editorVersion.compareTo(backing.version()) >= 0);
-                Method handleExternalChange = TextEditorPane.class.getDeclaredMethod("handleExternalChange",
+                Method handleExternalChange = EditorFileBacking.class.getDeclaredMethod("handleExternalChange",
                     Path.class);
                 handleExternalChange.setAccessible(true);
-                handleExternalChange.invoke(editor, file);
+                handleExternalChange.invoke(editor.fileBacking(), file);
                 // Exercise duplicate conflict processing too, even if the watcher coalesces identical notifications.
-                Method processExternalChange = TextEditorPane.class.getDeclaredMethod("processExternalChange",
+                Method processExternalChange = EditorFileBacking.class.getDeclaredMethod("processExternalChange",
                     Path.class);
                 processExternalChange.setAccessible(true);
-                processExternalChange.invoke(editor, file);
+                processExternalChange.invoke(editor.fileBacking(), file);
                 assertSame(backing, store.state(id).orElseThrow().backing());
                 assertSame(overlay, store.state(id).orElseThrow().overlay());
                 assertEquals(conflictedWorkspace, store.capture());
@@ -1732,10 +1732,10 @@ public class EditorTabManagerDocumentStoreTest {
             onFxThread(() -> {
                 editor.replaceText(unsavedText);
                 Files.writeString(file, externalText);
-                Method handleExternalChange = TextEditorPane.class.getDeclaredMethod("handleExternalChange",
+                Method handleExternalChange = EditorFileBacking.class.getDeclaredMethod("handleExternalChange",
                     Path.class);
                 handleExternalChange.setAccessible(true);
-                handleExternalChange.invoke(editor, file);
+                handleExternalChange.invoke(editor.fileBacking(), file);
                 return null;
             });
 
@@ -1758,9 +1758,9 @@ public class EditorTabManagerDocumentStoreTest {
                     DocumentOrigin.unspecified(backingUri), externalText, StandardCharsets.UTF_16LE);
                 store.publishBacking(backing);
                 WorkspaceSnapshot beforeReload = store.capture();
-                Field pendingSaveTask = TextEditorPane.class.getDeclaredField("pendingSaveTask");
+                Field pendingSaveTask = EditorFileBacking.class.getDeclaredField("pendingSaveTask");
                 pendingSaveTask.setAccessible(true);
-                assertNotNull(pendingSaveTask.get(editor));
+                assertNotNull(pendingSaveTask.get(editor.fileBacking()));
 
                 Method resolveExternalChange = TextEditorPane.class.getDeclaredMethod("resolveExternalChange",
                     boolean.class);
@@ -1786,21 +1786,21 @@ public class EditorTabManagerDocumentStoreTest {
                 assertSame(restored, store.current(id).orElseThrow());
                 assertSame(restored, store.capture().document(id).orElseThrow());
                 assertEquals(beforeReload.revision() + 1, store.capture().revision());
-                assertNull(pendingSaveTask.get(editor));
-                Field savedVersion = TextEditorPane.class.getDeclaredField("savedVersion");
+                assertNull(pendingSaveTask.get(editor.fileBacking()));
+                Field savedVersion = EditorFileBacking.class.getDeclaredField("savedVersion");
                 savedVersion.setAccessible(true);
-                assertEquals(restored.version().value(), ((AtomicLong) savedVersion.get(editor)).get());
-                Field pendingSnapshot = TextEditorPane.class.getDeclaredField("pendingSnapshot");
+                assertEquals(restored.version().value(), ((AtomicLong) savedVersion.get(editor.fileBacking())).get());
+                Field pendingSnapshot = EditorFileBacking.class.getDeclaredField("pendingSnapshot");
                 pendingSnapshot.setAccessible(true);
-                assertSame(restored, ((AtomicReference<?>) pendingSnapshot.get(editor)).get());
+                assertSame(restored, ((AtomicReference<?>) pendingSnapshot.get(editor.fileBacking())).get());
                 return store.capture();
             });
 
             reloaded.get(10, TimeUnit.SECONDS);
             onFxThread(() -> {
-                Field pendingSaveTask = TextEditorPane.class.getDeclaredField("pendingSaveTask");
+                Field pendingSaveTask = EditorFileBacking.class.getDeclaredField("pendingSaveTask");
                 pendingSaveTask.setAccessible(true);
-                assertNull(pendingSaveTask.get(editor));
+                assertNull(pendingSaveTask.get(editor.fileBacking()));
                 assertEquals(restoredWorkspace, Services.IDE_STATE.getDocumentStore().orElseThrow().capture());
                 assertEquals(externalText, Files.readString(file));
                 return null;
@@ -1845,13 +1845,13 @@ public class EditorTabManagerDocumentStoreTest {
                 protected void showExternalChangeDialog(String disk) {
                     dialogText.set(disk);
                 }
-
-                @Override
-                public boolean saveNow() {
-                    saveRequests.incrementAndGet();
-                    return super.saveNow();
-                }
             };
+
+            pane.saveStateProperty().addListener((_, _, state) -> {
+                if (state == EditorSaveState.SAVING) {
+                    saveRequests.incrementAndGet();
+                }
+            });
 
             disableDebouncedAutosave(pane);
             DocumentStore store = Services.IDE_STATE.getDocumentStore().orElseThrow();
@@ -1878,10 +1878,10 @@ public class EditorTabManagerDocumentStoreTest {
             onFxThread(() -> {
                 editor.replaceText(unsavedText);
                 Files.writeString(file, firstExternalText);
-                Method handleExternalChange = TextEditorPane.class.getDeclaredMethod("handleExternalChange",
+                Method handleExternalChange = EditorFileBacking.class.getDeclaredMethod("handleExternalChange",
                     Path.class);
                 handleExternalChange.setAccessible(true);
-                handleExternalChange.invoke(editor, file);
+                handleExternalChange.invoke(editor.fileBacking(), file);
                 return null;
             });
 
@@ -2107,9 +2107,9 @@ public class EditorTabManagerDocumentStoreTest {
             WorkspaceSnapshot savedWorkspace = store.capture();
 
             // Simulate an already-started older task acquiring saveLock after the manual save.
-            Method persist = TextEditorPane.class.getDeclaredMethod("persistSnapshot", TextDocumentSnapshot.class);
+            Method persist = EditorFileBacking.class.getDeclaredMethod("persistSnapshot", DocumentSnapshot.class);
             persist.setAccessible(true);
-            assertEquals(true, persist.invoke(editor, olderSnapshot));
+            assertEquals(true, persist.invoke(editor.fileBacking(), olderSnapshot));
 
             assertEquals(newerText, Files.readString(file));
             assertEquals(savedState, store.state(tab.documentId()).orElseThrow());
@@ -2390,7 +2390,6 @@ public class EditorTabManagerDocumentStoreTest {
 
     private void assertKeepingLocalChanges(boolean failWrite) throws Exception {
         Path file = tempDirectory.resolve("Example.java");
-        Path failedWriteTarget = Files.createDirectory(tempDirectory.resolve("write-target-directory"));
         String unsavedText = "class Example { int unsavedValue; }";
         String externalText = "class Example { int externalValue; }";
         Files.writeString(file, "class Example {}");
@@ -2402,29 +2401,16 @@ public class EditorTabManagerDocumentStoreTest {
                 protected void showExternalChangeDialog(String disk) {
                     dialogText.set(disk);
                 }
-
-                @Override
-                public boolean saveNow() {
-                    if (!failWrite)
-                        return super.saveNow();
-
-                    Path originalPath = filePath;
-                    ChangeListener<EditorSaveState> failDiskWrite = (_, _, state) -> {
-                        if (state == EditorSaveState.SAVING) {
-                            // Fail the actual write after baseline validation, leaving the external file intact.
-                            filePath = failedWriteTarget;
-                        }
-                    };
-
-                    saveStateProperty().addListener(failDiskWrite);
-                    try {
-                        return super.saveNow();
-                    } finally {
-                        filePath = originalPath;
-                        saveStateProperty().removeListener(failDiskWrite);
-                    }
-                }
             };
+
+            if (failWrite) {
+                pane.saveStateProperty().addListener((_, _, state) -> {
+                    if (state == EditorSaveState.SAVING) {
+                        // Fail the actual write after baseline validation, leaving the external file intact.
+                        assertTrue(file.toFile().setWritable(false));
+                    }
+                });
+            }
 
             disableDebouncedAutosave(pane);
             DocumentStore store = Services.IDE_STATE.getDocumentStore().orElseThrow();
@@ -2437,10 +2423,10 @@ public class EditorTabManagerDocumentStoreTest {
             onFxThread(() -> {
                 editor.replaceText(unsavedText);
                 Files.writeString(file, externalText);
-                Method handleExternalChange = TextEditorPane.class.getDeclaredMethod("handleExternalChange",
+                Method handleExternalChange = EditorFileBacking.class.getDeclaredMethod("handleExternalChange",
                     Path.class);
                 handleExternalChange.setAccessible(true);
-                handleExternalChange.invoke(editor, file);
+                handleExternalChange.invoke(editor.fileBacking(), file);
                 return null;
             });
 
@@ -2512,6 +2498,7 @@ public class EditorTabManagerDocumentStoreTest {
                 return null;
             });
         } finally {
+            file.toFile().setWritable(true);
             onFxThread(() -> {
                 editor.discardChangesOnClose();
                 editor.close();
@@ -2567,10 +2554,10 @@ public class EditorTabManagerDocumentStoreTest {
                 assertEquals(saveFirst ? "class Example { int savedValue; }" : originalText, backing.text());
 
                 Files.writeString(file, updatedText);
-                Method handleExternalChange = TextEditorPane.class.getDeclaredMethod("handleExternalChange",
+                Method handleExternalChange = EditorFileBacking.class.getDeclaredMethod("handleExternalChange",
                     Path.class);
                 handleExternalChange.setAccessible(true);
-                handleExternalChange.invoke(editor, file);
+                handleExternalChange.invoke(editor.fileBacking(), file);
                 return backing;
             });
 
@@ -2602,9 +2589,9 @@ public class EditorTabManagerDocumentStoreTest {
 
             assertFalse(modified.get(10, TimeUnit.SECONDS).changes().isEmpty());
             onFxThread(() -> {
-                Field pendingSaveTask = TextEditorPane.class.getDeclaredField("pendingSaveTask");
+                Field pendingSaveTask = EditorFileBacking.class.getDeclaredField("pendingSaveTask");
                 pendingSaveTask.setAccessible(true);
-                assertNull(pendingSaveTask.get(tab.view().activeEditor()));
+                assertNull(pendingSaveTask.get(tab.view().activeEditor().fileBacking()));
                 assertEquals(reloadedWorkspace, Services.IDE_STATE.getDocumentStore().orElseThrow().capture());
                 assertEquals(updatedText, Files.readString(file));
 
@@ -2620,9 +2607,9 @@ public class EditorTabManagerDocumentStoreTest {
 
             assertFalse(userModified.get(10, TimeUnit.SECONDS).changes().isEmpty());
             onFxThread(() -> {
-                Field pendingSaveTask = TextEditorPane.class.getDeclaredField("pendingSaveTask");
+                Field pendingSaveTask = EditorFileBacking.class.getDeclaredField("pendingSaveTask");
                 pendingSaveTask.setAccessible(true);
-                assertNotNull(pendingSaveTask.get(tab.view().activeEditor()));
+                assertNotNull(pendingSaveTask.get(tab.view().activeEditor().fileBacking()));
                 return null;
             });
         } finally {
@@ -2761,9 +2748,9 @@ public class EditorTabManagerDocumentStoreTest {
                     }));
                 // Run the real scheduled autosave with a known snapshot, controlling its completion with latches.
 
-                Method schedule = TextEditorPane.class.getDeclaredMethod("scheduleSave", TextDocumentSnapshot.class);
+                Method schedule = EditorFileBacking.class.getDeclaredMethod("scheduleSave", DocumentSnapshot.class);
                 schedule.setAccessible(true);
-                schedule.invoke(editor, snapshot);
+                schedule.invoke(editor.fileBacking(), snapshot);
                 return snapshot;
             });
 

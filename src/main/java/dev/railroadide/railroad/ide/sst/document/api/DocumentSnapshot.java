@@ -85,6 +85,23 @@ public sealed interface DocumentSnapshot permits TextDocumentSnapshot, BinaryDoc
     }
 
     /**
+     * Compares complete content only, ignoring identity, revision, location and metadata.
+     *
+     * @param other snapshot to compare
+     * @return whether both snapshots carry the same kind of content with equal text or bytes
+     * @throws NullPointerException if {@code other} is {@code null}
+     */
+    default boolean hasSameContent(DocumentSnapshot other) {
+        Objects.requireNonNull(other, "other");
+        return switch (this) {
+            case TextDocumentSnapshot text -> other instanceof TextDocumentSnapshot otherText
+                && text.text().equals(otherText.text());
+            case BinaryDocumentSnapshot binary -> other instanceof BinaryDocumentSnapshot otherBinary
+                && binary.bytes().equals(otherBinary.bytes());
+        };
+    }
+
+    /**
      * Validates a language identity without consulting the language registry.
      *
      * @param languageId provider-defined language identity
