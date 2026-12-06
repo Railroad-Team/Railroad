@@ -3,6 +3,7 @@ package dev.railroadide.railroad.ide.ui;
 import dev.railroadide.railroad.localization.L18n;
 import dev.railroadide.railroad.minecraft.nbt.NbtParseException;
 import dev.railroadide.railroad.minecraft.nbt.NbtTag;
+import dev.railroadide.railroad.minecraft.nbt.snbt.SnbtParseException;
 import dev.railroadide.railroad.ui.localized.LocalizedLabel;
 import dev.railroadide.railroad.ui.localized.LocalizedMenuItem;
 import dev.railroadide.railroad.utility.javafx.JavaFXUtils;
@@ -35,7 +36,7 @@ import java.util.*;
 /**
  * Shows an NBT document as a lazily built tree and switches to a message when the file is empty or not valid NBT.
  * Each tag lists at most 100 children at a time, followed by a row that shows the next 100. Reloads keep the
- * expanded and selected tags.
+ * expanded and selected tags, also when the content was invalid in between.
  */
 public class NbtViewerPane extends BorderPane implements NbtContentHost.Listener {
     private static final int PAGE_SIZE = 100;
@@ -57,7 +58,7 @@ public class NbtViewerPane extends BorderPane implements NbtContentHost.Listener
                 && treeView.getSelectionModel().getSelectedItem() instanceof ShowMoreItem more) {
                 showMore(treeView, more);
                 event.consume();
-            } else if (COPY.match(event) && selectedTag() != null) {
+            } else if (COPY.match(event) && canCopySelected()) {
                 copySelected(false);
                 event.consume();
             }
@@ -85,6 +86,15 @@ public class NbtViewerPane extends BorderPane implements NbtContentHost.Listener
         Clipboard.getSystemClipboard().setContent(content);
     }
 
+    /**
+     * Returns whether {@link #copySelected(boolean)} has a tag to copy.
+     *
+     * @return true when the tree is shown and a tag is selected
+     */
+    public boolean canCopySelected() {
+        return selectedTag() != null;
+    }
+
     private ContextMenu createContextMenu() {
         var copy = new LocalizedMenuItem("railroad.nbt.viewer.copy_snbt");
         copy.setOnAction(_ -> copySelected(false));
@@ -93,7 +103,7 @@ public class NbtViewerPane extends BorderPane implements NbtContentHost.Listener
 
         var menu = new ContextMenu(copy, copyFormatted);
         menu.setOnShowing(_ -> {
-            boolean nothingSelected = selectedTag() == null;
+            boolean nothingSelected = !canCopySelected();
             copy.setDisable(nothingSelected);
             copyFormatted.setDisable(nothingSelected);
         });
@@ -102,6 +112,9 @@ public class NbtViewerPane extends BorderPane implements NbtContentHost.Listener
     }
 
     private @Nullable NbtTag selectedTag() {
+        if (getCenter() != treeView)
+            return null;
+
         TreeItem<NbtNode> selected = treeView.getSelectionModel().getSelectedItem();
         return selected == null || selected instanceof ShowMoreItem ? null : selected.getValue().tag();
     }
@@ -132,8 +145,10 @@ public class NbtViewerPane extends BorderPane implements NbtContentHost.Listener
 
     @Override
     public void contentInvalid(NbtParseException error) {
-        JavaFXUtils.runOnApplicationThread(
-            () -> showMessage(new LocalizedLabel("railroad.nbt.viewer.invalid", describe(error))));
+        String key = error instanceof SnbtParseException
+            ? "railroad.nbt.viewer.invalid_snbt"
+            : "railroad.nbt.viewer.invalid";
+        JavaFXUtils.runOnApplicationThread(() -> showMessage(new LocalizedLabel(key, describe(error))));
     }
 
     @Override
@@ -181,7 +196,6 @@ public class NbtViewerPane extends BorderPane implements NbtContentHost.Listener
         message.setTextAlignment(TextAlignment.CENTER);
         message.setMaxWidth(Double.MAX_VALUE);
         message.setAlignment(Pos.CENTER);
-        treeView.setRoot(null);
         setCenter(message);
     }
 
@@ -224,7 +238,7 @@ public class NbtViewerPane extends BorderPane implements NbtContentHost.Listener
 
         item.setExpanded(true);
         if (item instanceof NbtTreeItem nbtItem) {
-            nbtItem.showAtLeast(shown);
+            nbtItem.showAtLeast(Math.ceilDiv(Math.max(shown, 1), PAGE_SIZE) * PAGE_SIZE);
         }
 
         for (TreeItem<NbtNode> child : item.getChildren()) {

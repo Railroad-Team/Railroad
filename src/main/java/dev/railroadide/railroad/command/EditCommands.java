@@ -3,6 +3,7 @@ package dev.railroadide.railroad.command;
 import com.kodedu.terminalfx.Terminal;
 import dev.railroadide.railroad.Services;
 import dev.railroadide.railroad.ide.projectexplorer.ProjectExplorerPane;
+import dev.railroadide.railroad.ide.ui.NbtViewerPane;
 import dev.railroadide.railroad.ide.ui.codeeditor.find.EditorFindHost;
 import dev.railroadide.railroad.ide.ui.editor.EditorTab;
 import dev.railroadide.railroad.ide.ui.setup.TerminalFactory;
@@ -128,7 +129,7 @@ public final class EditCommands {
             : context.source().getScene().getFocusOwner();
         for (Node node = focus; node != null; node = node.getParent()) {
             if (node instanceof TextInputControl || node instanceof GenericStyledArea<?, ?, ?>
-                || node instanceof Terminal || node instanceof ProjectExplorerPane)
+                || node instanceof Terminal || node instanceof ProjectExplorerPane || node instanceof NbtViewerPane)
                 return node;
         }
 
@@ -148,6 +149,9 @@ public final class EditCommands {
     private static boolean enabled(String action, Node target) {
         if (target instanceof Terminal terminal)
             return action.equals("paste") && TerminalFactory.canPasteClipboard(terminal);
+
+        if (target instanceof NbtViewerPane viewer)
+            return action.equals("copy") && viewer.canCopySelected();
 
         if (target instanceof ProjectExplorerPane pane) {
             if (action.equals("undo") || action.equals("redo"))
@@ -192,6 +196,8 @@ public final class EditCommands {
     private static void execute(String action, Node target, CommandContext<Void> context) {
         if (target instanceof Terminal terminal) {
             TerminalFactory.pasteClipboard(terminal);
+        } else if (target instanceof NbtViewerPane viewer) {
+            viewer.copySelected(false);
         } else if (target instanceof ProjectExplorerPane pane) {
             if (action.equals("undo") || action.equals("redo")) {
                 pane.stepWorkspaceHistory(action.equals("redo"));

@@ -33,6 +33,7 @@ import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
@@ -368,6 +369,30 @@ public class NbtViewerPaneTest {
                 clipboard.setContent(Map.of(DataFormat.PLAIN_TEXT, previous));
             }
         }
+    }
+
+    @Test
+    public void showsEntriesAddedByAReloadWithoutShowingMore() throws Exception {
+        onFxThread(() -> {
+            var viewer = new NbtViewerPane();
+            for (int size : List.of(1, 3, 0, 2)) {
+                viewer.contentParsed(compound(size));
+                assertEquals(size, viewer.treeView().getRoot().getChildren().size());
+            }
+
+            viewer.contentParsed(compound(150));
+            assertEquals(101, viewer.treeView().getRoot().getChildren().size());
+            return null;
+        });
+    }
+
+    private static NbtTag compound(int size) {
+        Map<String, NbtTag> entries = new LinkedHashMap<>();
+        for (int index = 0; index < size; index++) {
+            entries.put("entry" + index, new NbtTag.StringTag("value"));
+        }
+
+        return new NbtTag.CompoundTag(Map.of("", new NbtTag.CompoundTag(entries)));
     }
 
     private static EditorOpenView open(Path file) throws Exception {

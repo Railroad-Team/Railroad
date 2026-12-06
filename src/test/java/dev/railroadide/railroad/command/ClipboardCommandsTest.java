@@ -2,7 +2,9 @@ package dev.railroadide.railroad.command;
 
 import com.kodedu.terminalfx.Terminal;
 import com.kodedu.terminalfx.config.TerminalConfig;
+import dev.railroadide.railroad.ide.ui.NbtViewerPane;
 import dev.railroadide.railroad.ide.ui.codeeditor.CodeEditorRequestTestSupport;
+import dev.railroadide.railroad.minecraft.nbt.NbtTag;
 import dev.railroadide.railroad.settings.keybinds.KeybindContexts;
 import dev.railroadide.railroad.settings.keybinds.KeybindHandler;
 import dev.railroadide.railroad.settings.keybinds.Keybinds;
@@ -21,6 +23,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.io.StringWriter;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -98,6 +101,31 @@ public class ClipboardCommandsTest {
                 assertFalse(EditCommands.PASTE.canExecute(context));
                 pressShortcut(console, KeyCode.C);
                 assertEquals("selected line", Clipboard.getSystemClipboard().getString());
+            });
+
+            return null;
+        });
+    }
+
+    @Test
+    public void nbtTreeHandlesClipboardShortcutsItself() throws Exception {
+        CodeEditorRequestTestSupport.onFx(() -> {
+            withClipboard(() -> {
+                var viewer = new NbtViewerPane();
+                viewer.contentParsed(new NbtTag.CompoundTag(Map.of("", new NbtTag.StringTag("value"))));
+                Scene scene = createShortcutScene(new CodeArea("editor content"), viewer);
+                viewer.treeView().requestFocus();
+                assertSame(viewer.treeView(), scene.getFocusOwner());
+                CommandContext<Void> context = CommandContext.forProject(null, scene.getRoot());
+                viewer.treeView().getSelectionModel().clearSelection();
+                assertFalse(EditCommands.COPY.canExecute(context));
+
+                viewer.treeView().getSelectionModel().select(viewer.treeView().getRoot());
+                assertTrue(EditCommands.COPY.canExecute(context));
+                EditCommands.COPY.execute(context);
+                assertEquals("\"value\"", Clipboard.getSystemClipboard().getString());
+                assertFalse(EditCommands.CUT.canExecute(context));
+                assertFalse(EditCommands.PASTE.canExecute(context));
             });
 
             return null;

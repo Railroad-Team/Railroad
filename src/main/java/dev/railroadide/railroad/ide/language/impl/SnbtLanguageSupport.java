@@ -11,15 +11,17 @@ import dev.railroadide.railroad.ide.sst.provider.api.LanguageSession;
 import dev.railroadide.railroad.ide.sst.provider.api.LanguageSessionContext;
 import dev.railroadide.railroad.ide.sst.provider.api.SstCapabilities;
 import dev.railroadide.railroad.ide.syntaxhighlighting.SnbtSyntaxHighlighting;
+import dev.railroadide.railroad.ide.ui.SnbtEditorPane;
 import dev.railroadide.railroad.ide.ui.codeeditor.CodeEditorConfig;
 import dev.railroadide.railroad.ide.ui.codeeditor.CodeEditorPane;
 import dev.railroadide.railroad.plugin.spi.dto.Project;
+import javafx.beans.property.SimpleObjectProperty;
 
 import java.nio.file.Path;
 import java.util.Set;
 
 /**
- * Provides SNBT text editing with syntax highlighting and parse-error diagnostics.
+ * Provides SNBT text editing with syntax highlighting, parse-error diagnostics and an optional tree view.
  */
 public final class SnbtLanguageSupport extends BaseLanguageSupport {
     /**
@@ -46,6 +48,10 @@ public final class SnbtLanguageSupport extends BaseLanguageSupport {
     public EditorOpenView open(Project project, DocumentId documentId, Path file) {
         var editor = new CodeEditorPane(project, documentId, file,
             CodeEditorConfig.fromLanguageSupport(project, file, this, null));
-        return new EditorOpenView(editor, editor, languageId());
+        var pane = new SnbtEditorPane(editor);
+        return new EditorOpenView(pane, new SimpleObjectProperty<>(editor), editor.textEditorAccess(), languageId(),
+            _ -> {
+            }, _ -> {
+            }, pane::close);
     }
 }

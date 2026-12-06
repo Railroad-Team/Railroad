@@ -122,6 +122,11 @@ public class TextEditorAccessConformanceTest {
     }
 
     @Test
+    public void commonConsumerEditsSnbt() throws Exception {
+        assertCommonConsumer("source.snbt", null);
+    }
+
+    @Test
     public void commonConsumerEditsMarkdownSource() throws Exception {
         assertCommonConsumer("source.md", MarkdownPreviewPane.MarkdownLayoutType.CODE);
     }
@@ -353,7 +358,7 @@ public class TextEditorAccessConformanceTest {
     @Test
     public void selectionObservationPreservesDirectionAndStopsAfterDisposal() throws Exception {
         TextEditorPane editor = createStandalone("a\uD83D\uDE80\nb");
-        List<TextSelection> selections = new ArrayList<TextSelection>();
+        List<TextSelection> selections = new ArrayList<>();
         EditorSubscription subscription = onFxThread(() -> editor.textEditorAccess().observeSelection(selections::add));
         onFxThread(() -> {
             assertEquals(List.of(new TextSelection(0, 0)), selections);
@@ -417,7 +422,7 @@ public class TextEditorAccessConformanceTest {
     @Test
     public void observesOnlySettledCurrentSnapshotsAndDisposesQueuedCallbacks() throws Exception {
         TextEditorPane editor = createStandalone("original");
-        List<TextDocumentSnapshot> received = new ArrayList<TextDocumentSnapshot>();
+        List<TextDocumentSnapshot> received = new ArrayList<>();
         var subscription = new AtomicReference<EditorSubscription>();
         onFxThread(() -> {
             subscription.set(editor.textEditorAccess().observe(snapshot -> {
@@ -466,7 +471,7 @@ public class TextEditorAccessConformanceTest {
     public void observesExternalReloadAfterItsRevisionSettles() throws Exception {
         TextEditorPane editor = createStandalone("original");
         TextDocumentSnapshot original = onFxThread(() -> editor.textEditorAccess().snapshot());
-        List<TextDocumentSnapshot> received = new ArrayList<TextDocumentSnapshot>();
+        List<TextDocumentSnapshot> received = new ArrayList<>();
         EditorSubscription subscription = onFxThread(() -> editor.textEditorAccess().observe(received::add));
         try {
             onFxThread(() -> {
@@ -532,7 +537,7 @@ public class TextEditorAccessConformanceTest {
             access = editor.textEditorAccess();
         }
 
-        List<TextDocumentSnapshot> received = new ArrayList<TextDocumentSnapshot>();
+        List<TextDocumentSnapshot> received = new ArrayList<>();
         EditorSubscription subscription = onFxThread(() -> access.observe(received::add));
         try {
             TextDocumentSnapshot draft = onFxThread(() -> {
