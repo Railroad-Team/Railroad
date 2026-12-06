@@ -1,8 +1,6 @@
 package dev.railroadide.railroad.minecraft.nbt;
 
-import dev.railroadide.railroad.ide.language.impl.NbtLanguageSupport;
 import dev.railroadide.railroad.minecraft.nbt.snbt.SnbtParser;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.util.LinkedHashMap;
@@ -12,11 +10,6 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 public class NbtTagSnbtTest {
-    @BeforeAll
-    public static void registerTagTypes() {
-        assertNotNull(NbtLanguageSupport.INSTANCE, "registers the NBT tag types");
-    }
-
     @Test
     public void writesEveryTagTypeCompactly() {
         Map<String, NbtTag> entries = new LinkedHashMap<>();
@@ -113,7 +106,10 @@ public class NbtTagSnbtTest {
             new NbtTag.IntTag(Integer.MIN_VALUE), new NbtTag.LongTag(Long.MIN_VALUE),
             new NbtTag.FloatTag(1.0E10f), new NbtTag.FloatTag(Float.MIN_VALUE), new NbtTag.FloatTag(Float.MAX_VALUE),
             new NbtTag.FloatTag(-0.0f), new NbtTag.DoubleTag(1.0E-300), new NbtTag.DoubleTag(Double.MAX_VALUE),
-            new NbtTag.DoubleTag(-0.0), new NbtTag.DoubleTag(0.1));
+            new NbtTag.DoubleTag(-0.0), new NbtTag.DoubleTag(0.1), new NbtTag.FloatTag(Float.NaN),
+            new NbtTag.FloatTag(Float.POSITIVE_INFINITY), new NbtTag.FloatTag(Float.NEGATIVE_INFINITY),
+            new NbtTag.DoubleTag(Double.NaN), new NbtTag.DoubleTag(Double.POSITIVE_INFINITY),
+            new NbtTag.DoubleTag(Double.NEGATIVE_INFINITY));
         for (NbtTag number : numbers) {
             String snbt = write(number, false);
             assertEquals(number, SnbtParser.parse(snbt), snbt);

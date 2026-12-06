@@ -343,6 +343,16 @@ public class NbtViewerPaneTest {
         }
     }
 
+    @Test
+    public void sharesOneIconImagePerTagType() throws Exception {
+        onFxThread(() -> {
+            assertSame(new NbtTag.ByteTag((byte) 1).icon(), new NbtTag.ByteTag((byte) 2).icon());
+            assertSame(new NbtTag.IntArrayTag(new int[0]).icon(), new NbtTag.LongArrayTag(new long[0]).icon());
+            assertNotSame(new NbtTag.ByteTag((byte) 1).icon(), new NbtTag.ShortTag((short) 1).icon());
+            return null;
+        });
+    }
+
     /**
      * Runs a copy action and returns what it put on the clipboard, restoring the clipboard's previous text after.
      */

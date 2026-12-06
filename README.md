@@ -108,3 +108,6 @@ reproduction steps, and environment details.
 
 Railroad IDE is licensed under the GNU General Public License v3.0 (or later). See [`LICENSE`](LICENSE) for the full
 text and distribution terms.
+
+Railroad also includes third-party assets under their own licenses. See
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for their authors and terms.

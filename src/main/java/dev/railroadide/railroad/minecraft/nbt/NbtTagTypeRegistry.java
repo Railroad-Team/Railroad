@@ -7,11 +7,16 @@ import org.jetbrains.annotations.ApiStatus;
 import java.util.function.Function;
 
 /**
- * Registry of tag definitions used to decode binary payloads by type ID and identify tags by Java class.
+ * Registry of tag definitions used to decode binary payloads by type ID and identify tags by Java class. The built-in
+ * {@link NbtTagType} definitions are registered when this class is first used.
  */
 public final class NbtTagTypeRegistry {
     private static final Registry<NbtTagTypeDefinition<?>> REGISTRY = new BasicRegistry<>(
         "railroad:nbt_tag_type_definition", NbtTagTypeDefinition.class);
+
+    static {
+        registerDefaults();
+    }
 
     private NbtTagTypeRegistry() {
     }
@@ -122,5 +127,29 @@ public final class NbtTagTypeRegistry {
                 "NBT tag type with ID " + definition.id() + " is already registered: " + existing);
 
         REGISTRY.register(identifier, definition);
+    }
+
+    private static void registerDefaults() {
+        register("railroad:end", NbtTagType.END.getId(), NbtTag.EndTag.class, _ -> NbtTag.EndTag.readFromNbt());
+        register("railroad:byte", NbtTagType.BYTE.getId(), NbtTag.ByteTag.class, NbtTag.ByteTag::readFromNbt);
+        register("railroad:short", NbtTagType.SHORT.getId(), NbtTag.ShortTag.class,
+            NbtTag.ShortTag::readFromNbt);
+        register("railroad:int", NbtTagType.INT.getId(), NbtTag.IntTag.class, NbtTag.IntTag::readFromNbt);
+        register("railroad:long", NbtTagType.LONG.getId(), NbtTag.LongTag.class, NbtTag.LongTag::readFromNbt);
+        register("railroad:float", NbtTagType.FLOAT.getId(), NbtTag.FloatTag.class,
+            NbtTag.FloatTag::readFromNbt);
+        register("railroad:double", NbtTagType.DOUBLE.getId(), NbtTag.DoubleTag.class,
+            NbtTag.DoubleTag::readFromNbt);
+        register("railroad:byte_array", NbtTagType.BYTE_ARRAY.getId(), NbtTag.ByteArrayTag.class,
+            NbtTag.ByteArrayTag::readFromNbt);
+        register("railroad:string", NbtTagType.STRING.getId(), NbtTag.StringTag.class,
+            NbtTag.StringTag::readFromNbt);
+        register("railroad:list", NbtTagType.LIST.getId(), NbtTag.ListTag.class, NbtTag.ListTag::readFromNbt);
+        register("railroad:compound", NbtTagType.COMPOUND.getId(), NbtTag.CompoundTag.class,
+            NbtTag.CompoundTag::readFromNbt);
+        register("railroad:int_array", NbtTagType.INT_ARRAY.getId(), NbtTag.IntArrayTag.class,
+            NbtTag.IntArrayTag::readFromNbt);
+        register("railroad:long_array", NbtTagType.LONG_ARRAY.getId(), NbtTag.LongArrayTag.class,
+            NbtTag.LongArrayTag::readFromNbt);
     }
 }

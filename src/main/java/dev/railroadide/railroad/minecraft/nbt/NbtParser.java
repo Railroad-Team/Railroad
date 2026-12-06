@@ -23,18 +23,17 @@ public final class NbtParser {
      * @throws NbtParseException if decompression fails or the named root compound cannot be decoded
      */
     public static NbtTag parse(byte[] data) throws NbtParseException {
-        var byteStream = new ByteArrayInputStream(data);
-        if (FileUtils.isGzipFile(byteStream)) {
+        if (FileUtils.isGzipData(data)) {
             try {
-                try (var stream = new GZIPInputStream(byteStream)) {
+                try (var stream = new GZIPInputStream(new ByteArrayInputStream(data))) {
                     data = stream.readAllBytes();
                 }
             } catch (Exception exception) {
                 throw new NbtParseException("Failed to decompress GZIP content", exception);
             }
-        } else if (FileUtils.isZlibFile(byteStream)) {
+        } else if (FileUtils.isZlibData(data)) {
             try {
-                try (var stream = new InflaterInputStream(byteStream)) {
+                try (var stream = new InflaterInputStream(new ByteArrayInputStream(data))) {
                     data = stream.readAllBytes();
                 }
             } catch (Exception exception) {

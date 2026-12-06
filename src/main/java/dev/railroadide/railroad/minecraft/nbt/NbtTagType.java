@@ -71,33 +71,4 @@ public enum NbtTagType {
     public byte getId() {
         return (byte) id;
     }
-
-    /**
-     * Registers the built-in tag definitions and their binary payload readers with {@link NbtTagTypeRegistry}.
-     *
-     * @throws IllegalArgumentException if a built-in identifier or binary ID is already registered
-     */
-    public static void registerDefaults() {
-        NbtTagTypeRegistry.register("railroad:end", END.getId(), NbtTag.EndTag.class, _ -> NbtTag.EndTag.readFromNbt());
-        NbtTagTypeRegistry.register("railroad:byte", BYTE.getId(), NbtTag.ByteTag.class, NbtTag.ByteTag::readFromNbt);
-        NbtTagTypeRegistry.register("railroad:short", SHORT.getId(), NbtTag.ShortTag.class,
-            NbtTag.ShortTag::readFromNbt);
-        NbtTagTypeRegistry.register("railroad:int", INT.getId(), NbtTag.IntTag.class, NbtTag.IntTag::readFromNbt);
-        NbtTagTypeRegistry.register("railroad:long", LONG.getId(), NbtTag.LongTag.class, NbtTag.LongTag::readFromNbt);
-        NbtTagTypeRegistry.register("railroad:float", FLOAT.getId(), NbtTag.FloatTag.class,
-            NbtTag.FloatTag::readFromNbt);
-        NbtTagTypeRegistry.register("railroad:double", DOUBLE.getId(), NbtTag.DoubleTag.class,
-            NbtTag.DoubleTag::readFromNbt);
-        NbtTagTypeRegistry.register("railroad:byte_array", BYTE_ARRAY.getId(), NbtTag.ByteArrayTag.class,
-            NbtTag.ByteArrayTag::readFromNbt);
-        NbtTagTypeRegistry.register("railroad:string", STRING.getId(), NbtTag.StringTag.class,
-            NbtTag.StringTag::readFromNbt);
-        NbtTagTypeRegistry.register("railroad:list", LIST.getId(), NbtTag.ListTag.class, NbtTag.ListTag::readFromNbt);
-        NbtTagTypeRegistry.register("railroad:compound", COMPOUND.getId(), NbtTag.CompoundTag.class,
-            NbtTag.CompoundTag::readFromNbt);
-        NbtTagTypeRegistry.register("railroad:int_array", INT_ARRAY.getId(), NbtTag.IntArrayTag.class,
-            NbtTag.IntArrayTag::readFromNbt);
-        NbtTagTypeRegistry.register("railroad:long_array", LONG_ARRAY.getId(), NbtTag.LongArrayTag.class,
-            NbtTag.LongArrayTag::readFromNbt);
-    }
 }

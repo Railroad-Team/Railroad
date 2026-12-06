@@ -20,6 +20,7 @@ public final class SnbtParser {
     private static final Pattern FLOAT = decimal("[.]?", "f");
     private static final Pattern DOUBLE = decimal("[.]?", "d");
     private static final Pattern DOUBLE_WITHOUT_SUFFIX = decimal("[.]", "");
+    private static final Pattern NON_FINITE = Pattern.compile("[-+]?(?:NaN|Infinity)[fFdD]");
 
     private final String text;
     private int position;
@@ -62,7 +63,7 @@ public final class SnbtParser {
     public static boolean isNumber(String token) {
         return BYTE.matcher(token).matches() || SHORT.matcher(token).matches() || INT.matcher(token).matches()
             || LONG.matcher(token).matches() || FLOAT.matcher(token).matches() || DOUBLE.matcher(token).matches()
-            || DOUBLE_WITHOUT_SUFFIX.matcher(token).matches();
+            || DOUBLE_WITHOUT_SUFFIX.matcher(token).matches() || NON_FINITE.matcher(token).matches();
     }
 
     private NbtTag readValue() {
@@ -260,6 +261,13 @@ public final class SnbtParser {
     }
 
     private NbtTag readNumber(String token, int start) {
+        if (NON_FINITE.matcher(token).matches()) {
+            String value = token.substring(0, token.length() - 1);
+            return Character.toLowerCase(token.charAt(token.length() - 1)) == 'f'
+                ? new NbtTag.FloatTag(Float.parseFloat(value))
+                : new NbtTag.DoubleTag(Double.parseDouble(value));
+        }
+
         try {
             if (BYTE.matcher(token).matches())
                 return new NbtTag.ByteTag(Byte.parseByte(token.substring(0, token.length() - 1)));

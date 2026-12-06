@@ -58,6 +58,10 @@ processResources {
     filesMatching('railroad-version.properties') {
         expand(applicationVersion: project.version)
     }
+
+    from(rootProject.file('THIRD_PARTY_NOTICES.md')) {
+        into 'META-INF'
+    }
 }
 
 def railroadJvmArgs = [

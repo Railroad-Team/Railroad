@@ -1,6 +1,5 @@
 package dev.railroadide.railroad.ide.ui;
 
-import dev.railroadide.railroad.ide.language.impl.NbtLanguageSupport;
 import dev.railroadide.railroad.ide.sst.document.api.BinaryDocumentSnapshot;
 import dev.railroadide.railroad.ide.sst.document.api.DefaultDocumentStore;
 import dev.railroadide.railroad.ide.sst.document.api.DocumentId;
@@ -42,7 +41,6 @@ public class NbtContentHostTest {
 
     @BeforeAll
     public static void startJavaFx() throws Exception {
-        assertNotNull(NbtLanguageSupport.INSTANCE, "registers the NBT tag types");
         var started = new CountDownLatch(1);
         try {
             Platform.startup(started::countDown);
@@ -111,8 +109,7 @@ public class NbtContentHostTest {
     @Test
     public void decompressesZlibAtEveryCompressionLevel() throws Exception {
         byte[] uncompressed = fixture("all_tags.uncompressed.nbt");
-        for (int level : new int[]{Deflater.NO_COMPRESSION, Deflater.BEST_SPEED, Deflater.DEFAULT_COMPRESSION,
-            Deflater.BEST_COMPRESSION}) {
+        for (int level = Deflater.NO_COMPRESSION; level <= Deflater.BEST_COMPRESSION; level++) {
             assertParsesLikeTheUncompressedFixture(zlib(uncompressed, level));
         }
     }

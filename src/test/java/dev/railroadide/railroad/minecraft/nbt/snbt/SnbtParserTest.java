@@ -1,12 +1,10 @@
 package dev.railroadide.railroad.minecraft.nbt.snbt;
 
-import dev.railroadide.railroad.ide.language.impl.NbtLanguageSupport;
 import dev.railroadide.railroad.minecraft.nbt.NbtParseException;
 import dev.railroadide.railroad.minecraft.nbt.NbtParser;
 import dev.railroadide.railroad.minecraft.nbt.NbtTag;
 import dev.railroadide.railroad.minecraft.nbt.NbtTagType;
 import dev.railroadide.railroad.settings.Settings;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -18,11 +16,6 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 public class SnbtParserTest {
-    @BeforeAll
-    public static void registerTagTypes() {
-        assertNotNull(NbtLanguageSupport.INSTANCE, "registers the NBT tag types");
-    }
-
     @Test
     public void parsesTheAllTagsFixtureLikeTheBinaryFile() throws IOException {
         NbtTag.CompoundTag binaryRoot = assertInstanceOf(NbtTag.CompoundTag.class,
@@ -100,6 +93,19 @@ public class SnbtParserTest {
         assertEquals(new NbtTag.DoubleTag(2), SnbtParser.parse("2d"));
         assertEquals(Double.doubleToRawLongBits(-0.0),
             Double.doubleToRawLongBits(assertInstanceOf(NbtTag.DoubleTag.class, SnbtParser.parse("-0.0")).value()));
+    }
+
+    @Test
+    public void parsesNonFiniteValuesAsMinecraftWritesThem() {
+        assertTrue(Float.isNaN(assertInstanceOf(NbtTag.FloatTag.class, SnbtParser.parse("NaNf")).value()));
+        assertTrue(Double.isNaN(assertInstanceOf(NbtTag.DoubleTag.class, SnbtParser.parse("NaND")).value()));
+        assertEquals(new NbtTag.FloatTag(Float.POSITIVE_INFINITY), SnbtParser.parse("Infinityf"));
+        assertEquals(new NbtTag.FloatTag(Float.NEGATIVE_INFINITY), SnbtParser.parse("-InfinityF"));
+        assertEquals(new NbtTag.DoubleTag(Double.POSITIVE_INFINITY), SnbtParser.parse("+Infinityd"));
+        assertEquals(new NbtTag.DoubleTag(Double.NEGATIVE_INFINITY), SnbtParser.parse("-Infinityd"));
+        for (String word : List.of("NaN", "Infinity", "nanf", "infinityd", "NaNs")) {
+            assertEquals(new NbtTag.StringTag(word), SnbtParser.parse(word), word);
+        }
     }
 
     @Test
@@ -316,7 +322,8 @@ public class SnbtParserTest {
 
     @Test
     public void recognisesNumbersTheSameWayItParsesThem() {
-        for (String number : List.of("1b", "2S", "3", "-4L", "5.5f", "6D", ".5", "3.", "1.5e3", "+7", "128b")) {
+        for (String number : List.of("1b", "2S", "3", "-4L", "5.5f", "6D", ".5", "3.", "1.5e3", "+7", "128b", "NaNf",
+            "-Infinityd")) {
             assertTrue(SnbtParser.isNumber(number), number);
         }
 

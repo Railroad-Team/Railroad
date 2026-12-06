@@ -1,7 +1,5 @@
 package dev.railroadide.railroad.minecraft.nbt;
 
-import dev.railroadide.railroad.ide.language.impl.NbtLanguageSupport;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayOutputStream;
@@ -21,11 +19,6 @@ public class NbtParserTest {
         "emptyByteArray", "intArray", "longArray", "listOfLongs", "listOfStrings", "listOfLists", "listOfCompounds",
         "listOfByteArrays", "emptyListOfEnd", "emptyListOfByte", "emptyListOfCompound", "emptyCompound",
         "nested compound test", "deep");
-
-    @BeforeAll
-    public static void registerTagTypes() {
-        assertNotNull(NbtLanguageSupport.INSTANCE, "registers the NBT tag types");
-    }
 
     @Test
     public void wrapsTheNamedRootCompound() throws IOException {
@@ -511,5 +504,9 @@ public class NbtParserTest {
     }
 
     private record CustomTag(short value) implements NbtTag {
+        @Override
+        public void writeSnbt(StringBuilder builder, int indentLevel, boolean prettyPrint) {
+            builder.append(value).append('s');
+        }
     }
 }

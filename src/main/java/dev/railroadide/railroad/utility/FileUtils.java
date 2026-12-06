@@ -10,7 +10,6 @@ import javafx.scene.control.Tab;
 import org.kordamp.ikonli.fontawesome6.FontAwesomeRegular;
 import org.kordamp.ikonli.javafx.FontIcon;
 
-import java.io.BufferedInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
@@ -21,7 +20,6 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.*;
 import java.util.stream.Stream;
-import java.util.zip.GZIPInputStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -507,84 +505,30 @@ public final class FileUtils {
     }
 
     /**
-     * Checks for the two-byte gzip signature at the stream's current position. A stream that supports marking
-     * is reset after the header is read. Other streams may advance due to buffering.
+     * Checks whether data starts with the gzip signature {@code 1F 8B}.
      *
-     * @param stream stream to inspect
-     * @return true if the next two bytes match the gzip signature
-     * @throws RuntimeException if reading or resetting the stream fails
+     * @param data data to inspect, of which only the first two bytes are read
+     * @return true if the data begins with the gzip signature
      */
-    public static boolean isGzipFile(InputStream stream) {
-        if (!stream.markSupported()) {
-            stream = new BufferedInputStream(stream);
-        }
-
-        stream.mark(2);
-
-        int magic = 0;
-        try {
-            magic = stream.read() & 0xFF | ((stream.read() << 8) & 0xFF00);
-            stream.reset();
-        } catch (IOException exception) {
-            throw new RuntimeException("Failed to check if stream is GZIP", exception);
-        }
-
-        return magic == GZIPInputStream.GZIP_MAGIC;
+    public static boolean isGzipData(byte[] data) {
+        return data.length >= 2 && (data[0] & 0xFF) == 0x1F && (data[1] & 0xFF) == 0x8B;
     }
 
     /**
-     * Checks the next two bytes for a recognized zlib header. A stream that supports marking is reset after
-     * reading. Other streams may advance due to buffering.
+     * Checks whether data starts with a zlib header that can be inflated without a preset dictionary: deflate
+     * compression, a window of at most 32 KiB and a valid header checksum. This accepts every header the JDK
+     * {@link java.util.zip.Deflater} writes, such as {@code 78 01}, {@code 78 5E}, {@code 78 9C} and {@code 78 DA}.
      *
-     * @param stream stream to inspect
-     * @return true for the headers {@code 78 01}, {@code 78 9C}, or {@code 78 DA} (hexadecimal)
-     * @throws RuntimeException if reading or resetting the stream fails
+     * @param data data to inspect, of which only the first two bytes are read
+     * @return true if the data begins with a usable zlib header
      */
-    public static boolean isZlibFile(InputStream stream) {
-        if (!stream.markSupported()) {
-            stream = new BufferedInputStream(stream);
-        }
+    public static boolean isZlibData(byte[] data) {
+        if (data.length < 2)
+            return false;
 
-        stream.mark(2);
-
-        int magic = 0;
-        try {
-            magic = stream.read() & 0xFF | ((stream.read() << 8) & 0xFF00);
-            stream.reset();
-        } catch (IOException exception) {
-            throw new RuntimeException("Failed to check if stream is ZLIB", exception);
-        }
-
-        return magic == 0xDA78 || magic == 0x9C78 || magic == 0x0178;
-    }
-
-    /**
-     * Checks a file's header for the gzip signature.
-     *
-     * @param path file to inspect
-     * @return true if the file begins with the gzip signature
-     * @throws RuntimeException if the file cannot be opened or read
-     */
-    public static boolean isGzipFile(Path path) {
-        try (var stream = Files.newInputStream(path)) {
-            return isGzipFile(stream);
-        } catch (IOException exception) {
-            throw new RuntimeException("Failed to check if file is GZIP", exception);
-        }
-    }
-
-    /**
-     * Checks a file's header for one of the zlib signatures recognized by {@link #isZlibFile(InputStream)}.
-     *
-     * @param path file to inspect
-     * @return true if the file begins with a recognized zlib signature
-     * @throws RuntimeException if the file cannot be opened or read
-     */
-    public static boolean isZlibFile(Path path) {
-        try (var stream = Files.newInputStream(path)) {
-            return isZlibFile(stream);
-        } catch (IOException exception) {
-            throw new RuntimeException("Failed to check if file is ZLIB", exception);
-        }
+        int method = data[0] & 0xFF;
+        int flags = data[1] & 0xFF;
+        boolean presetDictionary = (flags & 0x20) != 0;
+        return (method & 0x0F) == 8 && method >> 4 <= 7 && !presetDictionary && ((method << 8) | flags) % 31 == 0;
     }
 }

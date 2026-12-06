@@ -1,13 +1,11 @@
 package dev.railroadide.railroad.ide.diagnostics;
 
 import dev.railroadide.railroad.ide.diagnostics.EditorDiagnostic.TextEditorDiagnostic;
-import dev.railroadide.railroad.ide.language.impl.NbtLanguageSupport;
 import dev.railroadide.railroad.ide.sst.document.api.DocumentId;
 import dev.railroadide.railroad.ide.sst.document.api.DocumentOrigin;
 import dev.railroadide.railroad.ide.sst.document.api.DocumentUri;
 import dev.railroadide.railroad.ide.sst.document.api.DocumentVersion;
 import dev.railroadide.railroad.ide.sst.document.api.TextDocumentSnapshot;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -21,11 +19,6 @@ public class SnbtDiagnosticsProviderTest {
     @TempDir
     public Path directory;
     private final SnbtDiagnosticsProvider provider = new SnbtDiagnosticsProvider();
-
-    @BeforeAll
-    public static void registerTagTypes() {
-        assertNotNull(NbtLanguageSupport.INSTANCE, "registers the NBT tag types");
-    }
 
     @Test
     public void reportsNothingForValidSnbt() {

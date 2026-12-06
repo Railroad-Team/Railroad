@@ -1,6 +1,5 @@
 package dev.railroadide.railroad.minecraft.nbt;
 
-import dev.railroadide.railroad.AppResources;
 import dev.railroadide.railroad.minecraft.nbt.snbt.SnbtParser;
 import javafx.scene.Node;
 import javafx.scene.control.Label;
@@ -36,15 +35,19 @@ public interface NbtTag {
     }
 
     /**
-     * Appends the string representation of this tag to the destination.
+     * Appends this tag as SNBT, the text form used by commands and {@code .snbt} files. The output must be valid
+     * SNBT that {@link SnbtParser} can read. SNBT only has syntax for the built-in tag types, so a tag type added by a
+     * plugin writes the closest built-in form, such as a compound of its fields, and does not read back as itself.
+     * <p>
+     * When pretty-printing, a tag that spans several lines indents its inner lines by {@code indentLevel + 2} spaces
+     * and its closing bracket by {@code indentLevel} spaces. The caller has already written the indentation before
+     * the tag's first character.
      *
      * @param builder destination for the SNBT text
-     * @param indentLevel number of spaces at the current nesting level
-     * @param prettyPrint whether to include whitespace for readability
+     * @param indentLevel number of spaces the line containing this tag is indented by
+     * @param prettyPrint whether to spread compounds and lists over indented lines
      */
-    default void writeSnbt(StringBuilder builder, int indentLevel, boolean prettyPrint) {
-        builder.append(this);
-    }
+    void writeSnbt(StringBuilder builder, int indentLevel, boolean prettyPrint);
 
     /**
      * Returns the tags shown beneath this tag, keyed by a label that is unique among them, in display order.
@@ -111,6 +114,17 @@ public interface NbtTag {
         public @NotNull String toString() {
             return "EndTag";
         }
+
+        /**
+         * Always throws: an end tag only marks the end of a binary compound or the element type of an empty list, and
+         * never appears as a value.
+         *
+         * @throws UnsupportedOperationException always
+         */
+        @Override
+        public void writeSnbt(StringBuilder builder, int indentLevel, boolean prettyPrint) {
+            throw new UnsupportedOperationException("End tags have no SNBT form");
+        }
     }
 
     /**
@@ -136,7 +150,7 @@ public interface NbtTag {
 
         @Override
         public Image icon() {
-            return new Image(AppResources.getResource("images/nbt/document-attribute-b.png").toExternalForm());
+            return NbtTagIcons.get("document-attribute-b.png");
         }
 
         @Override
@@ -173,7 +187,7 @@ public interface NbtTag {
 
         @Override
         public Image icon() {
-            return new Image(AppResources.getResource("images/nbt/document-attribute-s.png").toExternalForm());
+            return NbtTagIcons.get("document-attribute-s.png");
         }
 
         @Override
@@ -210,7 +224,7 @@ public interface NbtTag {
 
         @Override
         public Image icon() {
-            return new Image(AppResources.getResource("images/nbt/document-attribute-i.png").toExternalForm());
+            return NbtTagIcons.get("document-attribute-i.png");
         }
 
         @Override
@@ -247,7 +261,7 @@ public interface NbtTag {
 
         @Override
         public Image icon() {
-            return new Image(AppResources.getResource("images/nbt/document-attribute-l.png").toExternalForm());
+            return NbtTagIcons.get("document-attribute-l.png");
         }
 
         @Override
@@ -284,7 +298,7 @@ public interface NbtTag {
 
         @Override
         public Image icon() {
-            return new Image(AppResources.getResource("images/nbt/document-attribute-f.png").toExternalForm());
+            return NbtTagIcons.get("document-attribute-f.png");
         }
 
         @Override
@@ -321,7 +335,7 @@ public interface NbtTag {
 
         @Override
         public Image icon() {
-            return new Image(AppResources.getResource("images/nbt/document-attribute-d.png").toExternalForm());
+            return NbtTagIcons.get("document-attribute-d.png");
         }
 
         @Override
@@ -375,7 +389,7 @@ public interface NbtTag {
 
         @Override
         public Image icon() {
-            return new Image(AppResources.getResource("images/nbt/document-binary.png").toExternalForm());
+            return NbtTagIcons.get("document-binary.png");
         }
 
         @Override
@@ -438,7 +452,7 @@ public interface NbtTag {
 
         @Override
         public Image icon() {
-            return new Image(AppResources.getResource("images/nbt/document-text.png").toExternalForm());
+            return NbtTagIcons.get("document-text.png");
         }
 
         @Override
@@ -507,7 +521,7 @@ public interface NbtTag {
 
         @Override
         public Image icon() {
-            return new Image(AppResources.getResource("images/nbt/document-list.png").toExternalForm());
+            return NbtTagIcons.get("document-list.png");
         }
 
         @Override
@@ -616,7 +630,7 @@ public interface NbtTag {
 
         @Override
         public Image icon() {
-            return new Image(AppResources.getResource("images/nbt/document-block.png").toExternalForm());
+            return NbtTagIcons.get("document-block.png");
         }
 
         @Override
@@ -703,7 +717,7 @@ public interface NbtTag {
 
         @Override
         public Image icon() {
-            return new Image(AppResources.getResource("images/nbt/document-code.png").toExternalForm());
+            return NbtTagIcons.get("document-code.png");
         }
 
         @Override
@@ -783,7 +797,7 @@ public interface NbtTag {
 
         @Override
         public Image icon() {
-            return new Image(AppResources.getResource("images/nbt/document-code.png").toExternalForm());
+            return NbtTagIcons.get("document-code.png");
         }
 
         @Override
