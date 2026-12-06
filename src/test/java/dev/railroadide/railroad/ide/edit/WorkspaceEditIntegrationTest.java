@@ -21,8 +21,7 @@ import dev.railroadide.railroad.settings.keybinds.Keybinds;
 import javafx.application.Platform;
 import javafx.scene.Scene;
 import javafx.scene.Node;
-import javafx.scene.control.TextField;
-import javafx.scene.control.TreeView;
+import javafx.scene.control.Button;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import javafx.stage.Stage;
@@ -43,6 +42,7 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.Objects;
 import javafx.scene.control.Label;
+import dev.railroadide.railroad.ide.ui.refactor.InlineRenameEditor;
 import java.lang.reflect.Method;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -200,34 +200,21 @@ public class WorkspaceEditIntegrationTest {
 
             awaitFx(() -> visibleNode(".navigation-message") != null);
 
-            onFx(() -> {
-                editor.moveTo(source.indexOf("Original") + 1);
-                press(editor, KeyCode.F6, true);
-                return null;
-            });
-
-            awaitFx(() -> visibleNode(".rename-dialog") != null);
-            TextField name = onFx(() -> (TextField) visibleNode(".rename-dialog").lookup(".text-field"));
-            onFx(() -> {
-                name.setText("class");
-                press(name, KeyCode.ENTER, false);
-                return null;
-            });
-
+            renameInline(editor, source.indexOf("Original") + 1, "class");
             awaitFx(() -> visibleNode(".rename-error") != null);
             assertEquals(source, onFx(editor::getText));
-
             onFx(() -> {
-                name.setText("Renamed");
-                press(name, KeyCode.ENTER, false);
+                press(visibleNode(".rename-dialog"), KeyCode.ESCAPE, false);
                 return null;
             });
 
-            awaitFx(() -> !((TreeView<?>) visibleNode(".rename-preview")).getRoot().getChildren().isEmpty());
+            awaitFx(() -> visibleNode(".rename-dialog") == null && visibleNode(".inline-rename-editor") == null);
+            renameInline(editor, source.indexOf("Original") + 1, "Renamed");
+            awaitFx(() -> confirmButton() != null);
             assertEquals(original, tab.path());
             assertFalse(Files.exists(renamed));
             onFx(() -> {
-                press(name, KeyCode.ENTER, false);
+                confirmButton().fire();
                 return null;
             });
 
@@ -254,6 +241,31 @@ public class WorkspaceEditIntegrationTest {
                 return null;
             });
         }
+    }
+
+    private static void renameInline(CodeEditorPane editor, int offset, String name) throws Exception {
+        onFx(() -> {
+            editor.moveTo(offset);
+            press(editor, KeyCode.F6, true);
+            return null;
+        });
+
+        awaitFx(() -> visibleNode(".inline-rename-editor") != null);
+        onFx(() -> {
+            InlineRenameEditor inline = (InlineRenameEditor) visibleNode(".inline-rename-editor");
+            inline.selectAll();
+            inline.replaceSelection(name);
+            press(inline, KeyCode.ENTER, false);
+            return null;
+        });
+    }
+
+    private static Button confirmButton() {
+        Node dialog = visibleNode(".rename-dialog");
+        return dialog == null
+            ? null
+            : dialog.lookupAll(".button").stream().map(Button.class::cast)
+                .filter(button -> button.isDefaultButton() && !button.isDisabled()).findFirst().orElse(null);
     }
 
     private static void press(Node node, KeyCode code, boolean shift) {

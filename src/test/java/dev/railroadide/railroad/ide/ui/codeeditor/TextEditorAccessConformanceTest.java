@@ -580,7 +580,7 @@ public class TextEditorAccessConformanceTest {
                 assertTrue(editor.saveNow(), "The raw CRLF disk baseline must still match at save");
                 assertFalse(editor.hasPendingExternalChange());
                 assertFalse(editor.dirty());
-                assertEquals("changed\nsecond", Files.readString(editor.getFilePath()));
+                assertEquals("changed\r\nsecond", Files.readString(editor.getFilePath()));
                 return null;
             });
         } finally {

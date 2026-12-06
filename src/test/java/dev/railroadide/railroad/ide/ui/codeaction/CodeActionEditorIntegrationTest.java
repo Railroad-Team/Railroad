@@ -406,7 +406,10 @@ public class CodeActionEditorIntegrationTest {
             editor.replaceText(source);
             editor.requestFocus();
             editor.moveTo(start);
-            editor.insertText(start, "l");
+            for (char character : "loa".toCharArray()) {
+                editor.insertText(editor.getCaretPosition(), String.valueOf(character));
+            }
+
             return null;
         });
 

@@ -37,6 +37,26 @@ public class DocumentIdentityRegistryTest {
     }
 
     @Test
+    public void identityAssociatedWhileMissingIsFoundThroughItsRealPathOnceCreated() throws IOException {
+        Path realDirectory = Files.createDirectories(tempDirectory.resolve("real"));
+        Path linkedDirectory = tempDirectory.resolve("linked");
+        try {
+            Files.createSymbolicLink(linkedDirectory, realDirectory);
+        } catch (UnsupportedOperationException | SecurityException | IOException _) {
+            Assumptions.abort("Symbolic links are unavailable on this filesystem");
+        }
+
+        var registry = new DocumentIdentityRegistry();
+        DocumentId id = registry.create();
+        Path linkedFile = linkedDirectory.resolve("Restored.txt");
+        registry.associate(id, linkedFile);
+        Files.writeString(linkedFile, "restored");
+
+        assertEquals(id, registry.findIdentity(DocumentUri.fromPath(linkedFile)).orElseThrow().id());
+        assertEquals(id, registry.find(realDirectory.resolve("Restored.txt").toRealPath()).orElseThrow());
+    }
+
+    @Test
     public void physicalAliasesShareOneIdentity() throws IOException {
         Path file = Files.writeString(tempDirectory.resolve("source.bin"), "content");
         Path hardLink = tempDirectory.resolve("alias.bin");

@@ -43,6 +43,7 @@ import dev.railroadide.railroad.plugin.spi.dto.Project;
 import dev.railroadide.railroad.plugin.spi.editor.TextSelection;
 import dev.railroadide.railroad.plugin.spi.events.ProjectEvent;
 import dev.railroadide.railroad.project.RailroadProject;
+import dev.railroadide.railroad.project.facet.detector.MavenFacetDetector;
 import dev.railroadide.railroad.theme.ThemeManager;
 import javafx.application.Platform;
 import javafx.scene.Group;
@@ -59,8 +60,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.*;
 import java.util.stream.Stream;
 import dev.railroadide.railroad.ide.diagnostics.BuildProblems;
@@ -96,6 +95,11 @@ public class EditorDefinitionNavigationTest {
         if (hostServices.get(null) == null) {
             hostServices.set(null, new Railroad().getHostServices());
         }
+
+        onFx(() -> {
+            ThemeManager.init();
+            return null;
+        });
     }
 
     @BeforeEach
@@ -108,6 +112,7 @@ public class EditorDefinitionNavigationTest {
             }
 
             project = new RailroadProject(directory, "Definition navigation", new WritableImage(1, 1));
+            new MavenFacetDetector().detect(project).ifPresent(project.facetsProperty()::add);
             Services.IDE_STATE.setCurrentProject(project);
             return null;
         });
@@ -151,11 +156,24 @@ public class EditorDefinitionNavigationTest {
         Path root = directory.resolve("module/sources");
         Path nested = root.resolve("production");
         Path destination = Files.createDirectories(nested.resolve("demo/tools"));
+        Files.writeString(directory.resolve("pom.xml"), """
+            <project xmlns="http://maven.apache.org/POM/4.0.0">
+                <modelVersion>4.0.0</modelVersion>
+                <groupId>demo</groupId>
+                <artifactId>demo</artifactId>
+                <version>1</version>
+                <build>
+                    <sourceDirectory>module/sources</sourceDirectory>
+                    <testSourceDirectory>module/sources/production</testSourceDirectory>
+                </build>
+            </project>
+            """);
+        closeWorkspace();
+        openWorkspace();
         onFx(() -> {
-            DocumentStore store = Services.IDE_STATE.getDocumentStore().orElseThrow();
-            long revision = store.capture().configuration().revision() + 1;
-            store.publishConfiguration(new WorkspaceConfigurationSnapshot(revision, Set.of(":module"),
-                Map.of("module.:module.sources", root + ":generated=false\n" + nested + ":generated=false")));
+            String sources = Services.IDE_STATE.getDocumentStore().orElseThrow().capture().configuration()
+                .settings().getOrDefault("module.:.sources", "");
+            assertTrue(sources.contains(nested.toRealPath() + ":generated=false"), sources);
             createInDialog(destination, FileCreateType.JAVA_CLASS, "Created");
             return null;
         });
@@ -197,25 +215,18 @@ public class EditorDefinitionNavigationTest {
             stage.show();
         }
 
-        var submit = new FutureTask<Void>(() -> {
-            Stage dialog = Window.getWindows().stream().filter(Stage.class::isInstance).map(Stage.class::cast)
-                .filter(window -> window.getOwner() == stage).findFirst().orElseThrow();
-            try {
-                TextField input = (TextField) dialog.getScene().lookup(".text-field");
-                input.setText(name);
-                Button ok = (Button) dialog.getScene().lookup(".button");
-                ok.fire();
-                assertFalse(dialog.isShowing());
-            } finally {
-                dialog.hide();
-            }
-
-            return null;
-        });
-
-        Platform.runLater(submit);
         CreateFileDialog.open(stage, destination, type);
-        submit.get(10, TimeUnit.SECONDS);
+        Stage dialog = Window.getWindows().stream().filter(Stage.class::isInstance).map(Stage.class::cast)
+            .filter(window -> window.getOwner() == stage && window.isShowing()).findFirst().orElseThrow();
+        try {
+            TextField input = (TextField) dialog.getScene().lookup(".create-file-name");
+            input.setText(name);
+            Button ok = (Button) dialog.getScene().lookup(".create-file-submit");
+            ok.fire();
+            assertFalse(dialog.isShowing());
+        } finally {
+            dialog.hide();
+        }
     }
 
     private void assertCreatedFileFocused(Path file, String expectedContent) throws Exception {
