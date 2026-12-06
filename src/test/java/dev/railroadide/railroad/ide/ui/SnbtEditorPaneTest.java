@@ -1,12 +1,20 @@
 package dev.railroadide.railroad.ide.ui;
 
 import dev.railroadide.railroad.ide.sst.document.api.DocumentId;
+import dev.railroadide.railroad.ide.ui.SnbtEditorPane.LayoutType;
 import dev.railroadide.railroad.ide.ui.codeeditor.CodeEditorRequestTestSupport;
 import dev.railroadide.railroad.ide.ui.codeeditor.TextEditorPane;
+import dev.railroadide.railroad.plugin.spi.dto.Project;
+import dev.railroadide.railroad.project.RailroadProject;
 import dev.railroadide.railroad.ui.localized.LocalizedLabel;
+import javafx.scene.Node;
+import javafx.scene.Scene;
 import javafx.scene.control.Label;
 import javafx.scene.control.SplitPane;
+import javafx.scene.control.ToggleButton;
 import javafx.scene.control.TreeItem;
+import javafx.scene.image.WritableImage;
+import javafx.scene.layout.Pane;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -26,6 +34,7 @@ public class SnbtEditorPaneTest {
     @TempDir
     public Path tempDirectory;
 
+    private Project project;
     private TextEditorPane editor;
     private SnbtEditorPane pane;
 
@@ -45,21 +54,77 @@ public class SnbtEditorPaneTest {
     }
 
     @Test
-    public void opensAndClosesTheTreeBesideTheText() throws Exception {
+    public void switchesBetweenTextSplitAndTree() throws Exception {
         open("{a: 1, b: 2}");
         onFx(() -> {
-            assertEquals(1, split().getItems().size());
-            pane.treeVisibleProperty().set(true);
-            assertEquals(2, split().getItems().size());
-            assertSame(pane.viewer(), split().getItems().getLast());
+            assertShown(LayoutType.TEXT);
+            for (LayoutType type : List.of(LayoutType.SPLIT, LayoutType.TREE, LayoutType.TEXT, LayoutType.TREE,
+                LayoutType.SPLIT, LayoutType.TEXT)) {
+                button(type).fire();
+                assertShown(type);
+                button(type).fire();
+                assertShown(type);
+            }
+
+            return null;
+        });
+    }
+
+    @Test
+    public void remembersTheChosenLayoutForTheProject() throws Exception {
+        open("{a: 1}");
+        onFx(() -> {
+            button(LayoutType.TREE).fire();
+            var other = new TextEditorPane(DocumentId.create(), editor.getFilePath(), "snbt");
+            var otherPane = new SnbtEditorPane(project, other);
+            assertEquals(LayoutType.TREE, otherPane.layoutType());
+
+            other.showSelection(0, 1);
+            assertEquals(LayoutType.SPLIT, otherPane.layoutType());
+            other.close();
+            otherPane.close();
+
+            assertEquals(LayoutType.TREE, new SnbtEditorPane(project, editor).layoutType(),
+                "Navigation must not change the remembered layout");
+            return null;
+        });
+    }
+
+    @Test
+    public void navigationBringsHiddenTextBack() throws Exception {
+        open("{a: 1}");
+        onFx(() -> {
+            pane.applyLayout(LayoutType.TREE);
+            editor.showSelection(1, 2);
+            assertShown(LayoutType.SPLIT);
+
+            pane.applyLayout(LayoutType.TREE);
+            editor.textEditorAccess().reveal();
+            assertShown(LayoutType.SPLIT);
+
+            pane.applyLayout(LayoutType.TEXT);
+            editor.showSelection(1, 2);
+            assertShown(LayoutType.TEXT);
+            return null;
+        });
+    }
+
+    @Test
+    public void focusesTheVisibleView() throws Exception {
+        open("{a: 1}");
+        onFx(() -> {
+            pane.applyLayout(LayoutType.SPLIT);
             return null;
         });
 
-        awaitEntries("a", "b");
+        awaitEntries("a");
         onFx(() -> {
-            pane.treeVisibleProperty().set(false);
-            assertEquals(1, split().getItems().size());
-            assertNotSame(pane.viewer(), split().getItems().getFirst());
+            var scene = new Scene(pane);
+            pane.requestFocus();
+            assertSame(editor, scene.getFocusOwner());
+            pane.applyLayout(LayoutType.TREE);
+            pane.requestFocus();
+            assertSame(pane.viewer().treeView(), scene.getFocusOwner());
             return null;
         });
     }
@@ -68,7 +133,7 @@ public class SnbtEditorPaneTest {
     public void keepsTheRootWhenItHasASingleEntry() throws Exception {
         open("{only: {nested: 1}}");
         onFx(() -> {
-            pane.treeVisibleProperty().set(true);
+            pane.applyLayout(LayoutType.SPLIT);
             return null;
         });
 
@@ -79,7 +144,7 @@ public class SnbtEditorPaneTest {
     public void showsRootsThatAreNotCompounds() throws Exception {
         open("[1, 2, 3]");
         onFx(() -> {
-            pane.treeVisibleProperty().set(true);
+            pane.applyLayout(LayoutType.SPLIT);
             return null;
         });
 
@@ -91,7 +156,7 @@ public class SnbtEditorPaneTest {
         open("{a: 1}");
         onFx(() -> {
             editor.replaceText("{a: 1, b: 2}");
-            pane.treeVisibleProperty().set(true);
+            pane.applyLayout(LayoutType.SPLIT);
             return null;
         });
 
@@ -108,10 +173,10 @@ public class SnbtEditorPaneTest {
     public void catchesUpWithEditsMadeWhileClosed() throws Exception {
         open("{a: 1}");
         onFx(() -> {
-            pane.treeVisibleProperty().set(true);
-            pane.treeVisibleProperty().set(false);
+            pane.applyLayout(LayoutType.SPLIT);
+            pane.applyLayout(LayoutType.TEXT);
             editor.replaceText("{b: 2}");
-            pane.treeVisibleProperty().set(true);
+            pane.applyLayout(LayoutType.SPLIT);
             return null;
         });
 
@@ -122,7 +187,7 @@ public class SnbtEditorPaneTest {
     public void keepsExpandedAndSelectedTagsAcrossInvalidText() throws Exception {
         open("{a: {x: 1}, b: 2}");
         onFx(() -> {
-            pane.treeVisibleProperty().set(true);
+            pane.applyLayout(LayoutType.SPLIT);
             return null;
         });
 
@@ -157,7 +222,7 @@ public class SnbtEditorPaneTest {
     public void showsAMessageForBlankAndInvalidText() throws Exception {
         open(" \n");
         onFx(() -> {
-            pane.treeVisibleProperty().set(true);
+            pane.applyLayout(LayoutType.SPLIT);
             assertNull(pane.viewer().getCenter(), "Nothing is known about the text before it is parsed");
             return null;
         });
@@ -175,7 +240,7 @@ public class SnbtEditorPaneTest {
     public void stopsFollowingTheTextOnceClosed() throws Exception {
         open("{a: 1}");
         onFx(() -> {
-            pane.treeVisibleProperty().set(true);
+            pane.applyLayout(LayoutType.SPLIT);
             return null;
         });
 
@@ -184,7 +249,6 @@ public class SnbtEditorPaneTest {
             editor.replaceText("{c: 3}");
             pane.close();
             pane.close();
-            assertFalse(pane.treeVisibleProperty().get());
             editor.replaceText("{b: 2}");
             return null;
         });
@@ -199,14 +263,26 @@ public class SnbtEditorPaneTest {
     private void open(String text) throws Exception {
         Path file = Files.writeString(tempDirectory.resolve("test.snbt"), text);
         onFx(() -> {
+            project = new RailroadProject(tempDirectory, "SNBT", new WritableImage(1, 1));
             editor = new TextEditorPane(DocumentId.create(), file, "snbt");
-            pane = new SnbtEditorPane(editor);
+            pane = new SnbtEditorPane(project, editor);
             return null;
         });
     }
 
-    private SplitPane split() {
-        return assertInstanceOf(SplitPane.class, pane.getCenter());
+    private void assertShown(LayoutType type) {
+        assertEquals(type, pane.layoutType());
+        List<Node> items = assertInstanceOf(SplitPane.class, pane.getCenter()).getItems();
+        assertEquals(type == LayoutType.SPLIT ? 2 : 1, items.size());
+        assertEquals(type != LayoutType.TEXT, items.contains(pane.viewer()));
+        assertEquals(type == LayoutType.TREE, items.getFirst() == pane.viewer());
+        for (LayoutType other : LayoutType.values()) {
+            assertEquals(other == type, button(other).isSelected());
+        }
+    }
+
+    private ToggleButton button(LayoutType type) {
+        return (ToggleButton) ((Pane) pane.getTop()).getChildren().get(type.ordinal());
     }
 
     private TreeItem<NbtViewerPane.NbtNode> root() {

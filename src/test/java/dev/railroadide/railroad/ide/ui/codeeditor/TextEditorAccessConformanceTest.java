@@ -8,6 +8,7 @@ import dev.railroadide.railroad.ide.language.LanguageSupports;
 import dev.railroadide.railroad.ide.sst.document.api.*;
 import dev.railroadide.railroad.ide.ui.editor.EditorFileBacking;
 import dev.railroadide.railroad.ide.ui.MarkdownPreviewPane;
+import dev.railroadide.railroad.ide.ui.SnbtEditorPane;
 import dev.railroadide.railroad.ide.ui.editor.EditorTab;
 import dev.railroadide.railroad.ide.ui.editor.EditorTabManager;
 import dev.railroadide.railroad.plugin.defaults.FileSystemDocument;
@@ -124,6 +125,17 @@ public class TextEditorAccessConformanceTest {
     @Test
     public void commonConsumerEditsSnbt() throws Exception {
         assertCommonConsumer("source.snbt", null);
+    }
+
+    @Test
+    public void commonConsumerRevealsAndEditsSnbtOpenedAsATree() throws Exception {
+        onFxThread(() -> {
+            project.getDataStore().writeJson("snbt.json",
+                new SnbtEditorPane.SnbtLayout(SnbtEditorPane.LayoutType.TREE));
+            return null;
+        });
+
+        assertCommonConsumer("tree.snbt", null);
     }
 
     @Test

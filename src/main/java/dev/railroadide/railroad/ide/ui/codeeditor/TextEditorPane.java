@@ -72,6 +72,7 @@ public class TextEditorPane extends CodeArea implements FileBackedEditor {
     private final EditorFileBacking<String, TextDocumentSnapshot> fileBacking;
     private volatile String lineSeparator = "\n";
     private Subscription changeSubscription;
+    private @Nullable Runnable revealAction;
     private Subscription dirtySubscription;
     private final ShutdownHooks.Registration shutdownRegistration;
     private final BiConsumer<Integer, Integer> tabWidthListener = (_, _) -> applyEditorStyles();
@@ -111,6 +112,22 @@ public class TextEditorPane extends CodeArea implements FileBackedEditor {
     }
 
     /**
+     * Sets the action that makes this editor visible before search or navigation moves to a location in it.
+     * A view that can hide its editor uses this to show it again.
+     *
+     * @param revealAction action run on the JavaFX thread, or null when the editor is never hidden
+     */
+    public void setRevealAction(@Nullable Runnable revealAction) {
+        this.revealAction = revealAction;
+    }
+
+    private void makeVisible() {
+        if (revealAction != null) {
+            revealAction.run();
+        }
+    }
+
+    /**
      * Reveals and highlights a suspended debugger location on the JavaFX thread.
      *
      * @param line one-based source line; out-of-range lines are ignored
@@ -120,6 +137,7 @@ public class TextEditorPane extends CodeArea implements FileBackedEditor {
         if (isEditorClosed() || line < 1 || line > getParagraphs().size())
             return;
 
+        makeVisible();
         int paragraph = line - 1;
         // Unfold enclosing regions so the execution location is actually visible.
         for (int index = 0; index <= paragraph; index++) {
@@ -148,6 +166,7 @@ public class TextEditorPane extends CodeArea implements FileBackedEditor {
         if (anchor < 0 || caret < 0 || anchor > getLength() || caret > getLength())
             throw new IndexOutOfBoundsException("Selection lies outside the document");
 
+        makeVisible();
         int lastParagraph = offsetToPosition(Math.max(anchor, caret), Bias.Forward).getMajor();
         for (int paragraph = 0; paragraph <= lastParagraph; paragraph++) {
             if (isFolded(paragraph)) {
@@ -449,6 +468,7 @@ public class TextEditorPane extends CodeArea implements FileBackedEditor {
             if (isEditorClosed())
                 throw new IllegalStateException("Text editor is closed");
 
+            makeVisible();
             requestFollowCaret();
             requestFocus();
         }

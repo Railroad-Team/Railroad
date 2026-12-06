@@ -1502,7 +1502,7 @@ public class EditorTabManager {
         Platform.runLater(() -> {
             if (tab.tab().isSelected() && Services.IDE_STATE.getActiveDocument() == tab.document()) {
                 TextEditorPane editor = tab.view().activeEditor();
-                (editor == null ? tab.view().content() : editor).requestFocus();
+                (editor == null || editor.getScene() == null ? tab.view().content() : editor).requestFocus();
             }
         });
     }
@@ -1671,7 +1671,7 @@ public class EditorTabManager {
         int anchor = Math.clamp(viewState.anchorPosition(), 0, documentLength);
         int caret = Math.clamp(viewState.caretPosition(), 0, documentLength);
         editor.selectRange(anchor, caret);
-        editor.requestFocus();
+        (editor.getScene() == null ? editorTab.view().content() : editor).requestFocus();
     }
 
     private void moveActiveTab(int offset) {

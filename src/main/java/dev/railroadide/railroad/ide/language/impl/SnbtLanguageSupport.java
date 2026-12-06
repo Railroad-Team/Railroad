@@ -48,7 +48,7 @@ public final class SnbtLanguageSupport extends BaseLanguageSupport {
     public EditorOpenView open(Project project, DocumentId documentId, Path file) {
         var editor = new CodeEditorPane(project, documentId, file,
             CodeEditorConfig.fromLanguageSupport(project, file, this, null));
-        var pane = new SnbtEditorPane(editor);
+        var pane = new SnbtEditorPane(project, editor);
         return new EditorOpenView(pane, new SimpleObjectProperty<>(editor), editor.textEditorAccess(), languageId(),
             _ -> {
             }, _ -> {
