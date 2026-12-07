@@ -4,6 +4,7 @@ import dev.railroadide.railroad.ide.language.BaseBinaryLanguageSupport;
 import dev.railroadide.railroad.ide.language.EditorOpenView;
 import dev.railroadide.railroad.ide.sst.document.api.DocumentId;
 import dev.railroadide.railroad.ide.sst.provider.api.LanguageMatcher;
+import dev.railroadide.railroad.ide.ui.ModuleVersionTracker;
 import dev.railroadide.railroad.ide.ui.NbtContentHost;
 import dev.railroadide.railroad.ide.ui.NbtViewerPane;
 import dev.railroadide.railroad.plugin.spi.dto.Project;
@@ -54,9 +55,13 @@ public class NbtLanguageSupport extends BaseBinaryLanguageSupport {
     public EditorOpenView open(Project project, DocumentId documentId, Path file) {
         var pane = new NbtViewerPane();
         var host = new NbtContentHost(documentId, file, languageId(), pane);
+        var version = new ModuleVersionTracker(project, file, () -> {
+        });
+
+        pane.setTargetVersion(version::version);
         pane.setHost(host);
         host.load();
         host.backing().startWatching();
-        return EditorOpenView.ofFileEditor(pane, host.backing(), languageId());
+        return EditorOpenView.ofFileEditor(pane, host.backing(), languageId(), version::rebind, version::close);
     }
 }

@@ -1,5 +1,6 @@
 package dev.railroadide.railroad.minecraft.nbt;
 
+import dev.railroadide.railroad.minecraft.nbt.snbt.SnbtFormat;
 import dev.railroadide.railroad.minecraft.nbt.snbt.SnbtParser;
 import dev.railroadide.railroad.minecraft.nbt.tag.NbtTag;
 import dev.railroadide.railroad.minecraft.nbt.tag.impl.*;
@@ -91,6 +92,29 @@ public class NbtTagSnbtTest {
     }
 
     @Test
+    public void writesTextThatTheVersionCanRead() {
+        var tag = new CompoundTag(Map.of("new\nline", new StringTag("a\n\t\"\\")));
+        var old = new StringBuilder();
+        tag.writeSnbt(old, 0, new SnbtFormat(false, "1.20.1"));
+        assertEquals("{\"new\nline\":\"a\n\t\\\"\\\\\"}", old.toString());
+        assertEquals(tag, SnbtParser.parse(old.toString(), use -> fail(use.toString())));
+
+        var current = new StringBuilder();
+        tag.writeSnbt(current, 0, new SnbtFormat(false, "1.21.5"));
+        assertEquals(write(tag, false), current.toString());
+    }
+
+    @Test
+    public void keepsTheStoredFormOfMixedListsForOlderVersions() {
+        NbtTag list = SnbtParser.parse("[1, a]");
+        assertEquals("[1,\"a\"]", write(list, false));
+        var old = new StringBuilder();
+        list.writeSnbt(old, 0, new SnbtFormat(false, "1.20.1"));
+        assertEquals("[{\"\":1},{\"\":\"a\"}]", old.toString());
+        assertEquals(list, SnbtParser.parse(old.toString(), use -> fail(use.toString())));
+    }
+
+    @Test
     public void escapesKeysSoTheyParseBackUnchanged() {
         Map<String, NbtTag> entries = new LinkedHashMap<>();
         for (String key : List.of("back\\slash", "quote\"d", "new\nline", "")) {
@@ -121,7 +145,7 @@ public class NbtTagSnbtTest {
 
     private static String write(NbtTag tag, boolean prettyPrint) {
         var builder = new StringBuilder();
-        tag.writeSnbt(builder, 0, prettyPrint);
+        tag.writeSnbt(builder, 0, new SnbtFormat(prettyPrint));
         return builder.toString();
     }
 }

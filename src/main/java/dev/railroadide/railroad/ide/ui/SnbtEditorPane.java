@@ -10,8 +10,6 @@ import dev.railroadide.railroad.minecraft.nbt.tag.NbtTag;
 import dev.railroadide.railroad.minecraft.nbt.snbt.SnbtParser;
 import dev.railroadide.railroad.minecraft.nbt.snbt.SnbtTargetVersion;
 import dev.railroadide.railroad.plugin.spi.dto.Project;
-import dev.railroadide.railroad.plugin.spi.event.EventListener;
-import dev.railroadide.railroad.project.FacetDetectedEvent;
 import dev.railroadide.railroad.switchboard.SwitchboardRepositories;
 import dev.railroadide.railroad.switchboard.pojo.MinecraftVersion;
 import dev.railroadide.railroad.ui.RRToggleButton;
@@ -64,12 +62,10 @@ public class SnbtEditorPane extends BorderPane {
     private final SplitPane splitPane = new SplitPane();
     private final Map<LayoutType, RRToggleButton> layoutButtons = new EnumMap<>(LayoutType.class);
     private final ComboBox<VersionChoice> versions = new ComboBox<>();
-    private final EventListener<FacetDetectedEvent> facetListener;
+    private final ModuleVersionTracker projectVersion;
     private final Supplier<CompletableFuture<List<MinecraftVersion>>> availableVersions;
     private Path file;
     private boolean updatingVersions;
-    private int latestVersionLoad;
-    private @Nullable String projectVersion;
     private List<String> releases = List.of();
     private LayoutType layout;
     private double dividerPosition = 0.5;
@@ -134,16 +130,10 @@ public class SnbtEditorPane extends BorderPane {
             }
         });
 
-        facetListener = event -> {
-            if (event.project() == project) {
-                Platform.runLater(this::loadProjectVersion);
-            }
-        };
-
-        Railroad.EVENT_BUS.subscribe(FacetDetectedEvent.class, facetListener);
         versions.setOnShowing(_ -> loadReleases());
+        projectVersion = new ModuleVersionTracker(project, file, this::showVersions);
+        viewer.setTargetVersion(() -> versions.getValue().id());
         showVersions();
-        loadProjectVersion();
 
         splitPane.getStyleClass().add("snbt-editor-split");
         setCenter(splitPane);
@@ -190,8 +180,7 @@ public class SnbtEditorPane extends BorderPane {
      * Stops following the editor's text and the project's version.
      */
     public void close() {
-        latestVersionLoad++;
-        Railroad.EVENT_BUS.unsubscribe(FacetDetectedEvent.class, facetListener);
+        projectVersion.close();
         editor.setRevealAction(null);
         stopFollowingText();
     }
@@ -237,7 +226,7 @@ public class SnbtEditorPane extends BorderPane {
         }
 
         file = path;
-        loadProjectVersion();
+        projectVersion.rebind(path);
     }
 
     private void selectVersion(VersionChoice choice) {
@@ -247,20 +236,6 @@ public class SnbtEditorPane extends BorderPane {
         }
 
         refreshTreeIfShown();
-    }
-
-    private void loadProjectVersion() {
-        int load = ++latestVersionLoad;
-        Path target = file;
-        Thread.ofVirtual().name("railroad-snbt-version").start(() -> {
-            String version = SnbtTargetVersion.ofModule(project, target).orElse(null);
-            Platform.runLater(() -> {
-                if (load == latestVersionLoad) {
-                    projectVersion = version;
-                    showVersions();
-                }
-            });
-        });
     }
 
     private void loadReleases() {
@@ -285,7 +260,7 @@ public class SnbtEditorPane extends BorderPane {
     }
 
     private void showVersions() {
-        var ofProject = new VersionChoice(projectVersion, true);
+        var ofProject = new VersionChoice(projectVersion.version(), true);
         VersionChoice selected = SnbtTargetVersion.selected(project, file)
             .map(id -> new VersionChoice(id, false)).orElse(ofProject);
         List<VersionChoice> choices = new ArrayList<>();

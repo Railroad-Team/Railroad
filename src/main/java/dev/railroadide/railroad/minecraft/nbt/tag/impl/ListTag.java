@@ -1,5 +1,7 @@
 package dev.railroadide.railroad.minecraft.nbt.tag.impl;
 
+import dev.railroadide.railroad.minecraft.nbt.snbt.SnbtFormat;
+import dev.railroadide.railroad.minecraft.nbt.snbt.SnbtSyntax;
 import dev.railroadide.railroad.minecraft.nbt.tag.NbtContainer;
 import dev.railroadide.railroad.minecraft.nbt.NbtEditException;
 import org.jspecify.annotations.Nullable;
@@ -134,29 +136,29 @@ public record ListTag(byte tagId, List<NbtTag> entries) implements NbtContainer 
     }
 
     @Override
-    public void writeSnbt(StringBuilder builder, int indentLevel, boolean prettyPrint) {
-        List<NbtTag> elements = unwrappedEntries();
+    public void writeSnbt(StringBuilder builder, int indentLevel, SnbtFormat format) {
+        List<NbtTag> elements = format.allows(SnbtSyntax.MIXED_LIST) ? unwrappedEntries() : entries;
         builder.append("[");
-        if (prettyPrint && !entries.isEmpty()) {
+        if (format.prettyPrint() && !entries.isEmpty()) {
             builder.append("\n");
         }
 
         for (int index = 0; index < entries.size(); index++) {
             if (index > 0) {
                 builder.append(",");
-                if (prettyPrint) {
+                if (format.prettyPrint()) {
                     builder.append("\n");
                 }
             }
 
-            if (prettyPrint) {
+            if (format.prettyPrint()) {
                 builder.repeat(" ", indentLevel + 2);
             }
 
-            elements.get(index).writeSnbt(builder, indentLevel + 2, prettyPrint);
+            elements.get(index).writeSnbt(builder, indentLevel + 2, format);
         }
 
-        if (prettyPrint && !entries.isEmpty()) {
+        if (format.prettyPrint() && !entries.isEmpty()) {
             builder.append("\n").repeat(" ", indentLevel);
         }
 

@@ -32,6 +32,17 @@ public class SnbtSyntaxTest {
     }
 
     @Test
+    public void allowsSingleQuotesSince1_14() {
+        for (String version : List.of("1.12.2", "1.13.2", "18w43a", "19w07a")) {
+            assertFalse(SnbtSyntax.SINGLE_QUOTES.isReadableBy(version), version);
+        }
+
+        for (String version : List.of("19w08a", "1.14", "1.20.1", "25w02a", "26.1")) {
+            assertTrue(SnbtSyntax.SINGLE_QUOTES.isReadableBy(version), version);
+        }
+    }
+
+    @Test
     public void acceptsEverythingForUnknownVersions() {
         for (String version : List.of("", "b1.7.3", "latest", "${minecraft_version}")) {
             for (SnbtSyntax syntax : SnbtSyntax.values()) {

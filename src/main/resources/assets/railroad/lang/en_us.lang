@@ -684,6 +684,7 @@ railroad.snbt.editor.version.unknown=Any version
 railroad.snbt.syntax.too_new=%s need Minecraft %s or newer. This file is written for %s.
 railroad.snbt.syntax.read_as_text=Minecraft %3$s reads this as text. %1$s need Minecraft %2$s or newer.
 railroad.snbt.syntax.too_old=%s stopped working in Minecraft %s. This file is written for %s.
+railroad.snbt.syntax.single_quotes=Single-quoted strings
 railroad.snbt.syntax.hexadecimal_number=Hexadecimal numbers
 railroad.snbt.syntax.binary_number=Binary numbers
 railroad.snbt.syntax.digit_separator=Underscores in numbers

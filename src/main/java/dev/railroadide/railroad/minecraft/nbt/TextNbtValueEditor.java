@@ -2,6 +2,7 @@ package dev.railroadide.railroad.minecraft.nbt;
 
 import dev.railroadide.railroad.localization.L18n;
 import dev.railroadide.railroad.minecraft.nbt.io.exception.NbtParseException;
+import dev.railroadide.railroad.minecraft.nbt.snbt.SnbtFormat;
 import dev.railroadide.railroad.minecraft.nbt.snbt.SnbtParser;
 import dev.railroadide.railroad.minecraft.nbt.tag.NbtTag;
 import dev.railroadide.railroad.minecraft.nbt.tag.impl.StringTag;
@@ -88,7 +89,7 @@ public final class TextNbtValueEditor<T extends NbtTag> implements NbtValueEdito
             return new TextNbtValueEditor<>(tag.value(), StringTag::new);
 
         var snbt = new StringBuilder();
-        tag.writeSnbt(snbt, 0, false);
+        tag.writeSnbt(snbt, 0, new SnbtFormat(false));
         return new TextNbtValueEditor<>(snbt.toString(), text -> {
             try {
                 if (SnbtParser.parse(text) instanceof StringTag entered)

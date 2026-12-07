@@ -1,6 +1,8 @@
 package dev.railroadide.railroad.ide.ui;
 
+import dev.railroadide.railroad.minecraft.nbt.snbt.SnbtFormat;
 import dev.railroadide.railroad.minecraft.nbt.snbt.SnbtParser;
+import dev.railroadide.railroad.minecraft.nbt.snbt.SnbtSyntax;
 import javafx.scene.input.DataFormat;
 import dev.railroadide.railroad.ide.ui.codeeditor.ExternalChangeDialog;
 import dev.railroadide.railroad.minecraft.nbt.NbtDocument;
@@ -48,6 +50,8 @@ import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
 import java.util.*;
+import java.util.function.Supplier;
+import java.util.regex.Pattern;
 
 /**
  * Shows an NBT document as a lazily built tree and switches to a message when the file is empty or not valid NBT.
@@ -57,12 +61,15 @@ import java.util.*;
  */
 public class NbtViewerPane extends BorderPane implements NbtContentHost.Listener {
     private static final int PAGE_SIZE = 100;
-    private static final DataFormat NAME_FORMAT = nameFormat();
+    private static final DataFormat NAME_FORMAT = format("application/x-railroad-nbt-name");
+    private static final DataFormat TAG_FORMAT = format("application/x-railroad-nbt-tag");
+    private static final Pattern CONTROL_CHARACTER = Pattern.compile("[\\x00-\\x1F\\x7F-\\x9F]");
     private static final PseudoClass INVALID = PseudoClass.getPseudoClass("invalid");
     private static final KeyCombination COPY = new KeyCodeCombination(KeyCode.C, KeyCombination.SHORTCUT_DOWN);
 
     private final TreeView<NbtNode> treeView = new TreeView<>();
     private final ContextMenu contextMenu = createContextMenu();
+    private Supplier<@Nullable String> targetVersion = () -> null;
     private @Nullable NbtContentHost host;
     private @Nullable NbtDocument document;
     private @Nullable Editing editing;
@@ -108,6 +115,15 @@ public class NbtViewerPane extends BorderPane implements NbtContentHost.Listener
     }
 
     /**
+     * Makes the viewer copy SNBT that a version of Minecraft can read, and refuse to paste lists that it cannot store.
+     *
+     * @param targetVersion returns the ID of the version the document is written for, or null if it is unknown
+     */
+    public void setTargetVersion(Supplier<@Nullable String> targetVersion) {
+        this.targetVersion = Objects.requireNonNull(targetVersion, "targetVersion");
+    }
+
+    /**
      * Copies the selected tag to the clipboard as SNBT. The show-more row and an empty selection copy nothing.
      *
      * @param prettyPrint whether to spread compounds and lists over indented lines
@@ -118,7 +134,8 @@ public class NbtViewerPane extends BorderPane implements NbtContentHost.Listener
             return;
 
         ClipboardContent content = new ClipboardContent();
-        content.putString(toSnbt(tag, prettyPrint));
+        content.putString(toSnbt(tag, new SnbtFormat(prettyPrint, targetVersion.get())));
+        content.put(TAG_FORMAT, toExactSnbt(tag));
         TreeItem<NbtNode> selected = selectedItem();
         if (canRename(selected)) {
             content.put(NAME_FORMAT, name(documentPath(selected)));
@@ -175,11 +192,23 @@ public class NbtViewerPane extends BorderPane implements NbtContentHost.Listener
             return;
 
         Clipboard clipboard = Clipboard.getSystemClipboard();
+        String snbt = clipboard.getContent(TAG_FORMAT) instanceof String exact ? exact : clipboard.getString();
+        List<SnbtSyntax.Use> mixedLists = new ArrayList<>();
         NbtTag tag;
         try {
-            tag = SnbtParser.parse(clipboard.getString());
+            tag = SnbtParser.parse(snbt, use -> {
+                if (use.syntax() == SnbtSyntax.MIXED_LIST) {
+                    mixedLists.add(use);
+                }
+            });
         } catch (NbtParseException exception) {
             showError(L18n.localize("railroad.nbt.edit.cannot_paste", describe(exception)));
+            return;
+        }
+
+        String version = targetVersion.get();
+        if (!mixedLists.isEmpty() && version != null && !SnbtSyntax.MIXED_LIST.isReadableBy(version)) {
+            showError(mixedLists.getFirst().describeProblem(version));
             return;
         }
 
@@ -571,9 +600,9 @@ public class NbtViewerPane extends BorderPane implements NbtContentHost.Listener
                 () -> host.backing().resolveExternalChange(true), () -> host.backing().resolveExternalChange(false));
         }
 
-        externalChangeDialog.update(() -> document == null ? "" : toSnbt(document.root(), true), () -> {
+        externalChangeDialog.update(() -> document == null ? "" : toSnbt(document.root(), new SnbtFormat(true)), () -> {
             try {
-                return toSnbt(NbtParser.parse(disk), true);
+                return toSnbt(NbtParser.parse(disk), new SnbtFormat(true));
             } catch (NbtParseException exception) {
                 return L18n.localize("railroad.nbt.viewer.invalid", describe(exception));
             }
@@ -615,15 +644,23 @@ public class NbtViewerPane extends BorderPane implements NbtContentHost.Listener
         setCenter(treeView);
     }
 
-    private static DataFormat nameFormat() {
-        String mimeType = "application/x-railroad-nbt-name";
+    private static DataFormat format(String mimeType) {
         DataFormat existing = DataFormat.lookupMimeType(mimeType);
         return existing == null ? new DataFormat(mimeType) : existing;
     }
 
-    private static String toSnbt(NbtTag tag, boolean prettyPrint) {
+    /**
+     * Escapes the control characters that SNBT for older versions contains, because the system clipboard can replace
+     * line breaks in plain text.
+     */
+    private String toExactSnbt(NbtTag tag) {
+        return CONTROL_CHARACTER.matcher(toSnbt(tag, new SnbtFormat(false, targetVersion.get())))
+            .replaceAll(match -> String.format("\\\\x%02x", (int) match.group().charAt(0)));
+    }
+
+    private static String toSnbt(NbtTag tag, SnbtFormat format) {
         var snbt = new StringBuilder();
-        tag.writeSnbt(snbt, 0, prettyPrint);
+        tag.writeSnbt(snbt, 0, format);
         return snbt.toString();
     }
 

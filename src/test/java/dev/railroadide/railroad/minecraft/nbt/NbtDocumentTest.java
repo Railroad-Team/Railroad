@@ -1,5 +1,6 @@
 package dev.railroadide.railroad.minecraft.nbt;
 
+import dev.railroadide.railroad.minecraft.nbt.snbt.SnbtFormat;
 import dev.railroadide.railroad.minecraft.nbt.snbt.SnbtParser;
 import dev.railroadide.railroad.minecraft.nbt.tag.NbtTag;
 import dev.railroadide.railroad.minecraft.nbt.tag.impl.IntTag;
@@ -92,7 +93,7 @@ public class NbtDocumentTest {
 
     private static String snbt(NbtTag tag) {
         var builder = new StringBuilder();
-        tag.writeSnbt(builder, 0, false);
+        tag.writeSnbt(builder, 0, new SnbtFormat(false));
         return builder.toString();
     }
 }

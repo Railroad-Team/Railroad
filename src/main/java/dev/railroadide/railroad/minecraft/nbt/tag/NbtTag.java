@@ -2,7 +2,9 @@ package dev.railroadide.railroad.minecraft.nbt.tag;
 
 import dev.railroadide.railroad.minecraft.nbt.io.NbtWriter;
 import dev.railroadide.railroad.minecraft.nbt.io.exception.NbtWriteException;
+import dev.railroadide.railroad.minecraft.nbt.snbt.SnbtFormat;
 import dev.railroadide.railroad.minecraft.nbt.snbt.SnbtParser;
+import dev.railroadide.railroad.minecraft.nbt.snbt.SnbtSyntax;
 import javafx.scene.Node;
 import javafx.scene.control.Label;
 import javafx.scene.image.Image;
@@ -44,9 +46,9 @@ public interface NbtTag {
      *
      * @param builder destination for the SNBT text
      * @param indentLevel number of spaces the line containing this tag is indented by
-     * @param prettyPrint whether to spread compounds and lists over indented lines
+     * @param format layout and syntax to use, which must be passed on to nested tags
      */
-    void writeSnbt(StringBuilder builder, int indentLevel, boolean prettyPrint);
+    void writeSnbt(StringBuilder builder, int indentLevel, SnbtFormat format);
 
     /**
      * Writes the binary payload of this tag, which the reader of its registered type must be able to read back. The
@@ -75,19 +77,25 @@ public interface NbtTag {
     }
 
     @ApiStatus.Internal
-    static void writeSnbtKey(StringBuilder builder, String key) {
+    static void writeSnbtKey(StringBuilder builder, String key, SnbtFormat format) {
         if (!key.isEmpty() && key.chars().allMatch(character -> SnbtParser.isBareCharacter((char) character))) {
             builder.append(key);
         } else {
-            writeSnbtString(builder, key);
+            writeSnbtString(builder, key, format);
         }
     }
 
     @ApiStatus.Internal
-    static void writeSnbtString(StringBuilder builder, String value) {
+    static void writeSnbtString(StringBuilder builder, String value, SnbtFormat format) {
+        boolean escapeControls = format.allows(SnbtSyntax.ESCAPE_SEQUENCE);
         builder.append('"');
         for (int index = 0; index < value.length(); index++) {
             char character = value.charAt(index);
+            if (Character.isISOControl(character) && !escapeControls) {
+                builder.append(character);
+                continue;
+            }
+
             switch (character) {
                 case '"' -> builder.append("\\\"");
                 case '\\' -> builder.append("\\\\");

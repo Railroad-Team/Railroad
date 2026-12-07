@@ -235,8 +235,13 @@ public final class SnbtParser {
         var builder = new StringBuilder();
         while (!isAtEnd()) {
             char current = text.charAt(position++);
-            if (current == quote)
+            if (current == quote) {
+                if (quote == '\'') {
+                    report(SnbtSyntax.SINGLE_QUOTES, start);
+                }
+
                 return builder.toString();
+            }
 
             if (current != '\\') {
                 builder.append(current);

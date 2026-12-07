@@ -1,5 +1,6 @@
 package dev.railroadide.railroad.minecraft.nbt.tag.impl;
 
+import dev.railroadide.railroad.minecraft.nbt.snbt.SnbtFormat;
 import dev.railroadide.railroad.minecraft.nbt.tag.NbtContainer;
 import dev.railroadide.railroad.minecraft.nbt.NbtEditException;
 import dev.railroadide.railroad.localization.L18n;
@@ -95,9 +96,9 @@ public record CompoundTag(Map<String, NbtTag> entries) implements NbtContainer {
     }
 
     @Override
-    public void writeSnbt(StringBuilder builder, int indentLevel, boolean prettyPrint) {
+    public void writeSnbt(StringBuilder builder, int indentLevel, SnbtFormat format) {
         builder.append("{");
-        if (prettyPrint && !entries.isEmpty()) {
+        if (format.prettyPrint() && !entries.isEmpty()) {
             builder.append("\n");
         }
 
@@ -105,22 +106,22 @@ public record CompoundTag(Map<String, NbtTag> entries) implements NbtContainer {
         for (Map.Entry<String, NbtTag> entry : entries.entrySet()) {
             if (index > 0) {
                 builder.append(",");
-                if (prettyPrint) {
+                if (format.prettyPrint()) {
                     builder.append("\n");
                 }
             }
 
-            if (prettyPrint) {
+            if (format.prettyPrint()) {
                 builder.repeat(" ", indentLevel + 2);
             }
 
-            NbtTag.writeSnbtKey(builder, entry.getKey());
-            builder.append(prettyPrint ? ": " : ":");
-            entry.getValue().writeSnbt(builder, indentLevel + 2, prettyPrint);
+            NbtTag.writeSnbtKey(builder, entry.getKey(), format);
+            builder.append(format.prettyPrint() ? ": " : ":");
+            entry.getValue().writeSnbt(builder, indentLevel + 2, format);
             index++;
         }
 
-        if (prettyPrint && !entries.isEmpty()) {
+        if (format.prettyPrint() && !entries.isEmpty()) {
             builder.append("\n").repeat(" ", indentLevel);
         }
 

@@ -58,12 +58,32 @@ public final class EditorOpenView {
      * @return view whose tab tracks the editor's save state
      */
     public static EditorOpenView ofFileEditor(Node content, FileBackedEditor fileEditor, String languageId) {
+        return ofFileEditor(content, fileEditor, languageId, _ -> {
+        }, () -> {
+        });
+    }
+
+    /**
+     * Creates a view of file-backed, non-text content with explicit presentation lifecycle hooks.
+     *
+     * @param content displayed content
+     * @param fileEditor file lifecycle of the displayed content
+     * @param languageId stable language identifier
+     * @param rebind updates the content's location
+     * @param closeResources releases content resources after accepted editor closure
+     * @return view whose tab tracks the editor's save state
+     */
+    public static EditorOpenView ofFileEditor(
+        Node content,
+        FileBackedEditor fileEditor,
+        String languageId,
+        Consumer<Path> rebind,
+        Runnable closeResources
+    ) {
         Objects.requireNonNull(fileEditor, "fileEditor");
         return new EditorOpenView(content, new ReadOnlyObjectWrapper<TextEditorPane>().getReadOnlyProperty(), null,
             languageId, _ -> {
-            }, _ -> {
-            }, () -> {
-            }, fileEditor);
+            }, rebind, closeResources, fileEditor);
     }
 
     /**

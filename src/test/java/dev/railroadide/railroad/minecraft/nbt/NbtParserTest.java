@@ -1,5 +1,6 @@
 package dev.railroadide.railroad.minecraft.nbt;
 
+import dev.railroadide.railroad.minecraft.nbt.snbt.SnbtFormat;
 import dev.railroadide.railroad.minecraft.nbt.io.exception.NbtParseException;
 import dev.railroadide.railroad.minecraft.nbt.tag.NbtTag;
 import dev.railroadide.railroad.minecraft.nbt.tag.impl.*;
@@ -511,7 +512,7 @@ public class NbtParserTest {
 
     private record CustomTag(short value) implements NbtTag {
         @Override
-        public void writeSnbt(StringBuilder builder, int indentLevel, boolean prettyPrint) {
+        public void writeSnbt(StringBuilder builder, int indentLevel, SnbtFormat format) {
             builder.append(value).append('s');
         }
 

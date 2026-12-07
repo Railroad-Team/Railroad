@@ -1,5 +1,6 @@
 package dev.railroadide.railroad.minecraft.nbt.tag.impl;
 
+import dev.railroadide.railroad.minecraft.nbt.snbt.SnbtFormat;
 import dev.railroadide.railroad.minecraft.nbt.io.NbtWriter;
 import dev.railroadide.railroad.minecraft.nbt.io.NbtReader;
 import dev.railroadide.railroad.minecraft.nbt.tag.NbtTag;
@@ -40,7 +41,7 @@ public record LongTag(long value) implements NbtTag {
     }
 
     @Override
-    public void writeSnbt(StringBuilder builder, int indentLevel, boolean prettyPrint) {
+    public void writeSnbt(StringBuilder builder, int indentLevel, SnbtFormat format) {
         builder.append(value).append("L");
     }
 

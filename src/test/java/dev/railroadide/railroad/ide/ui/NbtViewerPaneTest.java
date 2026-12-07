@@ -1,5 +1,8 @@
 package dev.railroadide.railroad.ide.ui;
 
+import dev.railroadide.railroad.project.RailroadProject;
+import javafx.scene.image.WritableImage;
+import java.util.concurrent.atomic.AtomicReference;
 import dev.railroadide.railroad.ide.WorkspaceModes;
 import dev.railroadide.railroad.minecraft.nbt.NbtParser;
 import javafx.event.Event;
@@ -49,6 +52,7 @@ import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -683,6 +687,118 @@ public class NbtViewerPaneTest {
         }
     }
 
+    @Test
+    public void copiesAndPastesForTheTargetVersion() throws Exception {
+        EditorOpenView view = open(Files.write(tempDirectory.resolve("level.dat"), fixture("all_tags.nbt")));
+        try {
+            onFxThread(() -> {
+                NbtViewerPane pane = show(view);
+                var version = new AtomicReference<>("1.20.1");
+                pane.setTargetVersion(version::get);
+                TreeView<NbtViewerPane.NbtNode> tree = pane.treeView();
+                tree.getSelectionModel().select(tree.getRoot());
+                copied(() -> {
+                    Clipboard clipboard = Clipboard.getSystemClipboard();
+                    clipboard.setContent(Map.of(DataFormat.PLAIN_TEXT, "{x:[1,a]}"));
+                    pane.paste();
+                    layout(pane);
+                    assertFalse(((Label) pane.lookup(".nbt-edit-error")).getText().isEmpty());
+                    assertFalse(pane.canUndo());
+
+                    version.set("1.21.5");
+                    pane.paste();
+                    layout(pane);
+                    editor(pane).setText("mixed");
+                    press(editor(pane), KeyCode.ENTER);
+                    TreeItem<NbtViewerPane.NbtNode> mixed = child(tree.getRoot(), "mixed");
+                    tree.getSelectionModel().select(mixed);
+                    pane.copySelected(false);
+                    assertEquals("{x:[1,\"a\"]}", clipboard.getString());
+
+                    version.set("1.20.1");
+                    pane.copySelected(false);
+                    assertEquals("{x:[{\"\":1},{\"\":\"a\"}]}", clipboard.getString());
+                    NbtTag tag = mixed.getValue().tag();
+                    pane.cutSelected();
+                    tree.getSelectionModel().select(tree.getRoot());
+                    pane.paste();
+                    assertEquals(tag, child(tree.getRoot(), "mixed").getValue().tag());
+                });
+
+                return null;
+            });
+        } finally {
+            close(view);
+        }
+    }
+
+    @Test
+    public void pastesLineBreaksThatTheClipboardReplaced() throws Exception {
+        EditorOpenView view = open(Files.write(tempDirectory.resolve("level.dat"), fixture("all_tags.nbt")));
+        try {
+            onFxThread(() -> {
+                NbtViewerPane pane = show(view);
+                pane.setTargetVersion(() -> "1.20.1");
+                TreeView<NbtViewerPane.NbtNode> tree = pane.treeView();
+                tree.getSelectionModel().select(tree.getRoot());
+                copied(() -> {
+                    Clipboard clipboard = Clipboard.getSystemClipboard();
+                    clipboard.setContent(Map.of(DataFormat.PLAIN_TEXT, "{x:\"a\\nb\\\\\"}"));
+                    pane.paste();
+                    layout(pane);
+                    editor(pane).setText("lines");
+                    press(editor(pane), KeyCode.ENTER);
+                    tree.getSelectionModel().select(child(tree.getRoot(), "lines"));
+                    pane.cutSelected();
+                    assertEquals("{x:\"a\nb\\\\\"}", clipboard.getString());
+
+                    Map<DataFormat, Object> replaced = new HashMap<>();
+                    clipboard.getContentTypes().forEach(type -> replaced.put(type, clipboard.getContent(type)));
+                    replaced.put(DataFormat.PLAIN_TEXT, clipboard.getString().replace("\n", "\r\n"));
+                    clipboard.setContent(replaced);
+                    tree.getSelectionModel().select(tree.getRoot());
+                    pane.paste();
+                    assertEquals(new CompoundTag(Map.of("x", new StringTag("a\nb\\"))),
+                        child(tree.getRoot(), "lines").getValue().tag());
+                });
+
+                return null;
+            });
+        } finally {
+            close(view);
+        }
+    }
+
+    @Test
+    public void followsTheVersionOfTheProject() throws Exception {
+        Files.writeString(tempDirectory.resolve("gradle.properties"), "minecraft_version=1.20.1");
+        Path file = Files.write(tempDirectory.resolve("level.dat"), fixture("all_tags.nbt"));
+        EditorOpenView view = open(file);
+        try {
+            await(() -> {
+                NbtViewerPane pane = pane(view);
+                TreeView<NbtViewerPane.NbtNode> tree = pane.treeView();
+                tree.getSelectionModel().select(tree.getRoot());
+                try {
+                    copied(() -> {
+                        Clipboard.getSystemClipboard().setContent(Map.of(DataFormat.PLAIN_TEXT, "[1,a]"));
+                        pane.paste();
+                    });
+                } catch (ReflectiveOperationException exception) {
+                    throw new AssertionError(exception);
+                }
+
+                if (!pane.canUndo())
+                    return true;
+
+                pane.undo();
+                return false;
+            });
+        } finally {
+            close(view);
+        }
+    }
+
     private static Stage ownedBy(Stage owner) {
         return Window.getWindows().stream().filter(Stage.class::isInstance).map(Stage.class::cast)
             .filter(stage -> stage.getOwner() == owner).findFirst().orElse(null);
@@ -763,7 +879,8 @@ public class NbtViewerPaneTest {
 
     private static EditorOpenView open(Path file) throws Exception {
         EditorOpenView view = onFxThread(
-            () -> NbtLanguageSupport.INSTANCE.open(null, DocumentId.create(), file));
+            () -> NbtLanguageSupport.INSTANCE.open(new RailroadProject(file.getParent(), "NBT",
+                new WritableImage(1, 1)), DocumentId.create(), file));
         await(() -> pane(view).getCenter() != null);
         return view;
     }
@@ -791,6 +908,7 @@ public class NbtViewerPaneTest {
             FileBackedEditor editor = view.fileEditor();
             editor.discardChangesOnClose();
             editor.close();
+            view.closeResources();
             return null;
         });
     }

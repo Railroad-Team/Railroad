@@ -1,5 +1,6 @@
 package dev.railroadide.railroad.minecraft.nbt.tag.impl;
 
+import dev.railroadide.railroad.minecraft.nbt.snbt.SnbtFormat;
 import dev.railroadide.railroad.minecraft.nbt.io.NbtWriter;
 import dev.railroadide.railroad.minecraft.nbt.tag.NbtTag;
 import org.jetbrains.annotations.NotNull;
@@ -29,7 +30,7 @@ public record EndTag() implements NbtTag {
      * @throws UnsupportedOperationException always
      */
     @Override
-    public void writeSnbt(StringBuilder builder, int indentLevel, boolean prettyPrint) {
+    public void writeSnbt(StringBuilder builder, int indentLevel, SnbtFormat format) {
         throw new UnsupportedOperationException("End tags have no SNBT form");
     }
 

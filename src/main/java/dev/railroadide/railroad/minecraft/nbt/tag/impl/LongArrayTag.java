@@ -1,5 +1,6 @@
 package dev.railroadide.railroad.minecraft.nbt.tag.impl;
 
+import dev.railroadide.railroad.minecraft.nbt.snbt.SnbtFormat;
 import dev.railroadide.railroad.minecraft.nbt.tag.NbtContainer;
 import dev.railroadide.railroad.minecraft.nbt.NbtEditException;
 import dev.railroadide.railroad.localization.L18n;
@@ -79,16 +80,16 @@ public record LongArrayTag(long[] value) implements NbtContainer {
     }
 
     @Override
-    public void writeSnbt(StringBuilder builder, int indentLevel, boolean prettyPrint) {
+    public void writeSnbt(StringBuilder builder, int indentLevel, SnbtFormat format) {
         builder.append("[L;");
-        if (prettyPrint && value.length > 0) {
+        if (format.prettyPrint() && value.length > 0) {
             builder.append(" ");
         }
 
         for (int index = 0; index < value.length; index++) {
             if (index > 0) {
                 builder.append(",");
-                if (prettyPrint) {
+                if (format.prettyPrint()) {
                     builder.append(" ");
                 }
             }

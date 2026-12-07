@@ -123,6 +123,15 @@ public class SnbtDiagnosticsProviderTest {
     }
 
     @Test
+    public void underlinesSingleQuotesBefore1_14() {
+        version = "1.12.2";
+        String text = "{a: 'x'}";
+        assertEquals("'x'", underlined(text, single(text)));
+        assertEquals("Single-quoted strings need Minecraft 1.14 or newer. This file is written for 1.12.2.",
+            single(text).message());
+    }
+
+    @Test
     public void doesNotCallRejectedNumbersText() {
         version = "1.20.1";
         assertEquals("Hexadecimal numbers need Minecraft 1.21.5 or newer. This file is written for 1.20.1.",

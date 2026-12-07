@@ -34,7 +34,7 @@ public class SnbtParserTest {
         NbtTag level = binaryRoot.entries().get("Level");
         for (boolean prettyPrint : new boolean[]{false, true}) {
             var snbt = new StringBuilder();
-            level.writeSnbt(snbt, 0, prettyPrint);
+            level.writeSnbt(snbt, 0, new SnbtFormat(prettyPrint));
             assertSameTree(level, SnbtParser.parse(snbt.toString()), "Level");
         }
     }
@@ -254,7 +254,7 @@ public class SnbtParserTest {
             new CompoundTag(Map.of("", new CompoundTag(Map.of("", new IntTag(3)))))), list.entries());
 
         var written = new StringBuilder();
-        list.writeSnbt(written, 0, false);
+        list.writeSnbt(written, 0, new SnbtFormat(false));
         assertEquals(list, SnbtParser.parse(written.toString()));
         assertFalse(written.toString().startsWith("[{"), written.toString());
     }
@@ -263,7 +263,7 @@ public class SnbtParserTest {
     public void keepsWrittenCompoundsWithAnEmptyNameInListsOfOneType() {
         NbtTag list = SnbtParser.parse("[{\"\": 1}, {\"\": 2}]");
         var written = new StringBuilder();
-        list.writeSnbt(written, 0, false);
+        list.writeSnbt(written, 0, new SnbtFormat(false));
         assertEquals(list, SnbtParser.parse(written.toString()));
     }
 
@@ -342,13 +342,14 @@ public class SnbtParserTest {
 
     @Test
     public void reportsWhereVersionDependentSyntaxIsUsed() {
-        assertSyntax("{1a: 1b, b: [1, 2s], c: -1.5e3, d: 1e5f, 'e': \"\\\\ \\\" '\"}", "MIXED_LIST 2s");
+        assertSyntax("{1a: 1b, b: [1, 2s], c: -1.5e3, d: 1e5f, 'e': \"\\\\ \\\" '\"}", "MIXED_LIST 2s",
+            "SINGLE_QUOTES 'e'");
         assertSyntax("[0xFF, 0b11, 1_0, 7i, 1]", "HEXADECIMAL_NUMBER 0xFF", "BINARY_NUMBER 0b11",
             "DIGIT_SEPARATOR 1_0", "INTEGER_SUFFIX 7i");
         assertSyntax("[240ub, 1sb]", "INTEGER_SUFFIX 240ub", "INTEGER_SUFFIX 1sb");
         assertSyntax("[1e5, 1_0.5]", "BARE_EXPONENT 1e5", "DIGIT_SEPARATOR 1_0.5");
         assertSyntax("['a\\nb\\'\\\"', \"\\'\"]", "ESCAPE_SEQUENCE \\n", "ESCAPE_SEQUENCE \\\"",
-            "ESCAPE_SEQUENCE \\'");
+            "SINGLE_QUOTES 'a\\nb\\'\\\"'", "ESCAPE_SEQUENCE \\'");
         assertSyntax("[[B; 1, 2b, true], [B; 0x1]]", "CONVERTED_ARRAY_ELEMENT 1", "BOOLEAN_ARRAY_ELEMENT true",
             "HEXADECIMAL_NUMBER 0x1");
         assertSyntax("[[I; 1, 2b], [I;]]", "CONVERTED_ARRAY_ELEMENT 2b");
