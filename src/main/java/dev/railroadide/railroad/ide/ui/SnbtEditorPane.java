@@ -58,7 +58,6 @@ public class SnbtEditorPane extends BorderPane {
         this.editor = Objects.requireNonNull(editor, "editor");
         source = new VirtualizedScrollPane<>(editor);
         getStyleClass().add("snbt-editor");
-        viewer.setCenter(null);
 
         var group = new ToggleGroup();
         var toolbar = new HBox(new HBox(

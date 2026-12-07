@@ -57,7 +57,7 @@ public class NbtContentHostTest {
         var listener = new RecordingListener();
         NbtContentHost host = onFxThread(() -> open(file, listener));
         try {
-            assertEquals(List.of("parsed"), listener.events);
+            listener.awaitEvents("parsed");
             NbtTag.CompoundTag root = assertInstanceOf(NbtTag.CompoundTag.class, listener.root);
             NbtTag.CompoundTag level = assertInstanceOf(NbtTag.CompoundTag.class, root.entries().get("Level"));
             assertEquals(32, level.entries().size());
@@ -74,7 +74,7 @@ public class NbtContentHostTest {
         var listener = new RecordingListener();
         NbtContentHost host = onFxThread(() -> open(file, listener));
         try {
-            assertEquals(List.of("invalid"), listener.events);
+            listener.awaitEvents("invalid");
             assertNotNull(listener.error);
             assertTrue(host.backing().isInitialContentLoaded());
             assertEquals(EditorSaveState.CLEAN, host.backing().saveState());
@@ -147,6 +147,7 @@ public class NbtContentHostTest {
         var listener = new RecordingListener();
         NbtContentHost host = onFxThread(() -> open(file, listener));
         try {
+            listener.awaitEvents("invalid");
             byte[] valid = fixture("all_tags.uncompressed.nbt");
             Files.write(file, valid);
             onFxThread(() -> {
@@ -154,8 +155,8 @@ public class NbtContentHostTest {
                 return null;
             });
 
+            listener.awaitEvents("invalid", "closed", "parsed");
             onFxThread(() -> {
-                assertEquals(List.of("invalid", "parsed", "closed"), listener.events);
                 assertArrayEquals(valid, host.content());
                 assertEquals(EditorSaveState.CLEAN, host.backing().saveState());
                 assertArrayEquals(valid, assertInstanceOf(BinaryDocumentSnapshot.class,
@@ -163,6 +164,33 @@ public class NbtContentHostTest {
                     .copyBytes());
                 return null;
             });
+        } finally {
+            close(host);
+        }
+    }
+
+    @Test
+    public void reportsOnlyTheLatestContentOnTheFxThread() throws Exception {
+        byte[] valid = fixture("all_tags.uncompressed.nbt");
+        Path file = Files.write(tempDirectory.resolve("level.dat"), fixture("truncated.nbt"));
+        var listener = new RecordingListener();
+        NbtContentHost host = onFxThread(() -> {
+            NbtContentHost opened = open(file, listener);
+            assertEquals(List.of(), listener.events);
+            opened.replaceContent(new byte[0]);
+            for (int replacement = 0; replacement < 20; replacement++) {
+                opened.replaceContent(valid.clone());
+            }
+
+            Thread.sleep(200);
+            return opened;
+        });
+
+        try {
+            listener.awaitEvents("empty", "parsed");
+            Thread.sleep(200);
+            listener.awaitEvents("empty", "parsed");
+            assertTrue(listener.alwaysOnFxThread);
         } finally {
             close(host);
         }
@@ -197,7 +225,7 @@ public class NbtContentHostTest {
         var listener = new RecordingListener();
         NbtContentHost host = onFxThread(() -> open(file, listener));
         try {
-            assertEquals(List.of("parsed"), listener.events, () -> String.valueOf(listener.error));
+            listener.awaitEvents("parsed");
             assertEquals(NbtParser.parse(fixture("all_tags.uncompressed.nbt")).toString(), listener.root.toString());
             assertArrayEquals(data, host.content());
         } finally {
@@ -210,7 +238,7 @@ public class NbtContentHostTest {
         var listener = new RecordingListener();
         NbtContentHost host = onFxThread(() -> open(file, listener));
         try {
-            assertEquals(List.of("invalid"), listener.events);
+            listener.awaitEvents("invalid");
             assertNotNull(listener.error.getMessage());
         } finally {
             close(host);
@@ -254,22 +282,37 @@ public class NbtContentHostTest {
         private final List<String> events = new CopyOnWriteArrayList<>();
         private volatile NbtTag root;
         private volatile NbtParseException error;
+        private volatile boolean alwaysOnFxThread = true;
+
+        private void awaitEvents(String... expected) throws InterruptedException {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (events.size() < expected.length && System.nanoTime() < deadline) {
+                Thread.sleep(5);
+            }
+
+            assertEquals(List.of(expected), events, () -> String.valueOf(error));
+        }
+
+        private void record(String event) {
+            alwaysOnFxThread &= Platform.isFxApplicationThread();
+            events.add(event);
+        }
 
         @Override
         public void contentParsed(NbtTag root) {
             this.root = root;
-            events.add("parsed");
+            record("parsed");
         }
 
         @Override
         public void contentInvalid(NbtParseException error) {
             this.error = error;
-            events.add("invalid");
+            record("invalid");
         }
 
         @Override
         public void contentEmpty() {
-            events.add("empty");
+            record("empty");
         }
 
         @Override

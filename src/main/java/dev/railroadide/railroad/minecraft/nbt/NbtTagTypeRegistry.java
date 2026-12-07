@@ -130,26 +130,30 @@ public final class NbtTagTypeRegistry {
     }
 
     private static void registerDefaults() {
-        register("railroad:end", NbtTagType.END.getId(), NbtTag.EndTag.class, _ -> NbtTag.EndTag.readFromNbt());
-        register("railroad:byte", NbtTagType.BYTE.getId(), NbtTag.ByteTag.class, NbtTag.ByteTag::readFromNbt);
-        register("railroad:short", NbtTagType.SHORT.getId(), NbtTag.ShortTag.class,
-            NbtTag.ShortTag::readFromNbt);
-        register("railroad:int", NbtTagType.INT.getId(), NbtTag.IntTag.class, NbtTag.IntTag::readFromNbt);
-        register("railroad:long", NbtTagType.LONG.getId(), NbtTag.LongTag.class, NbtTag.LongTag::readFromNbt);
-        register("railroad:float", NbtTagType.FLOAT.getId(), NbtTag.FloatTag.class,
-            NbtTag.FloatTag::readFromNbt);
-        register("railroad:double", NbtTagType.DOUBLE.getId(), NbtTag.DoubleTag.class,
-            NbtTag.DoubleTag::readFromNbt);
-        register("railroad:byte_array", NbtTagType.BYTE_ARRAY.getId(), NbtTag.ByteArrayTag.class,
+        registerDefault("end", NbtTagType.END, NbtTag.EndTag.class, _ -> NbtTag.EndTag.readFromNbt());
+        registerDefault("byte", NbtTagType.BYTE, NbtTag.ByteTag.class, NbtTag.ByteTag::readFromNbt);
+        registerDefault("short", NbtTagType.SHORT, NbtTag.ShortTag.class, NbtTag.ShortTag::readFromNbt);
+        registerDefault("int", NbtTagType.INT, NbtTag.IntTag.class, NbtTag.IntTag::readFromNbt);
+        registerDefault("long", NbtTagType.LONG, NbtTag.LongTag.class, NbtTag.LongTag::readFromNbt);
+        registerDefault("float", NbtTagType.FLOAT, NbtTag.FloatTag.class, NbtTag.FloatTag::readFromNbt);
+        registerDefault("double", NbtTagType.DOUBLE, NbtTag.DoubleTag.class, NbtTag.DoubleTag::readFromNbt);
+        registerDefault("byte_array", NbtTagType.BYTE_ARRAY, NbtTag.ByteArrayTag.class,
             NbtTag.ByteArrayTag::readFromNbt);
-        register("railroad:string", NbtTagType.STRING.getId(), NbtTag.StringTag.class,
-            NbtTag.StringTag::readFromNbt);
-        register("railroad:list", NbtTagType.LIST.getId(), NbtTag.ListTag.class, NbtTag.ListTag::readFromNbt);
-        register("railroad:compound", NbtTagType.COMPOUND.getId(), NbtTag.CompoundTag.class,
-            NbtTag.CompoundTag::readFromNbt);
-        register("railroad:int_array", NbtTagType.INT_ARRAY.getId(), NbtTag.IntArrayTag.class,
-            NbtTag.IntArrayTag::readFromNbt);
-        register("railroad:long_array", NbtTagType.LONG_ARRAY.getId(), NbtTag.LongArrayTag.class,
+        registerDefault("string", NbtTagType.STRING, NbtTag.StringTag.class, NbtTag.StringTag::readFromNbt);
+        registerDefault("list", NbtTagType.LIST, NbtTag.ListTag.class, NbtTag.ListTag::readFromNbt);
+        registerDefault("compound", NbtTagType.COMPOUND, NbtTag.CompoundTag.class, NbtTag.CompoundTag::readFromNbt);
+        registerDefault("int_array", NbtTagType.INT_ARRAY, NbtTag.IntArrayTag.class, NbtTag.IntArrayTag::readFromNbt);
+        registerDefault("long_array", NbtTagType.LONG_ARRAY, NbtTag.LongArrayTag.class,
             NbtTag.LongArrayTag::readFromNbt);
+    }
+
+    private static <T extends NbtTag> void registerDefault(
+        String name,
+        NbtTagType type,
+        Class<T> clazz,
+        Function<NbtReader, T> readerFunction
+    ) {
+        register("railroad:" + name,
+            new NbtTagTypeDefinition<>(type.getId(), clazz, "railroad.nbt.type." + name, readerFunction));
     }
 }

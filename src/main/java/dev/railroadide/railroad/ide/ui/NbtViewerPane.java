@@ -47,7 +47,7 @@ public class NbtViewerPane extends BorderPane implements NbtContentHost.Listener
     };
 
     /**
-     * Creates an empty viewer. Content arrives through the {@link NbtContentHost.Listener} methods.
+     * Creates a blank viewer. Content arrives through the {@link NbtContentHost.Listener} methods.
      */
     public NbtViewerPane() {
         getStyleClass().add("nbt-viewer");
@@ -65,8 +65,6 @@ public class NbtViewerPane extends BorderPane implements NbtContentHost.Listener
         });
 
         treeView.setContextMenu(createContextMenu());
-
-        showMessage(new LocalizedLabel("railroad.nbt.viewer.empty"));
     }
 
     /**

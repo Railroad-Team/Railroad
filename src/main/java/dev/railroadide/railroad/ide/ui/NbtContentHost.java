@@ -7,18 +7,16 @@ import dev.railroadide.railroad.ide.ui.editor.EditorFileBacking;
 import dev.railroadide.railroad.minecraft.nbt.NbtParseException;
 import dev.railroadide.railroad.minecraft.nbt.NbtParser;
 import dev.railroadide.railroad.minecraft.nbt.NbtTag;
-import dev.railroadide.railroad.utility.FileUtils;
+import dev.railroadide.railroad.utility.javafx.JavaFXUtils;
 
-import java.io.ByteArrayInputStream;
 import java.nio.file.Path;
 import java.util.Objects;
-import java.util.zip.GZIPInputStream;
-import java.util.zip.InflaterInputStream;
 
 /**
  * Holds the bytes of an NBT file for its {@link EditorFileBacking} and reports every loaded or reloaded version to a
- * {@link Listener} as a parsed tag, a parse failure or an empty file. The backing owns saving, file watching and
- * external-change detection.
+ * {@link Listener} as a parsed tag, a parse failure or an empty file. Parsing runs in the background, and the result
+ * is dropped if the content is replaced before it finishes. The backing owns saving, file watching and external-change
+ * detection.
  */
 public final class NbtContentHost extends BinaryContentHost {
     private final Listener listener;
@@ -49,7 +47,8 @@ public final class NbtContentHost extends BinaryContentHost {
     }
 
     /**
-     * Reads the file and reports its content. A missing or unreadable file is reported as empty.
+     * Reads the file and starts parsing its content, which is reported once parsed. A missing or unreadable file is
+     * reported as empty.
      *
      * @return whether the file was read
      */
@@ -72,19 +71,28 @@ public final class NbtContentHost extends BinaryContentHost {
         }
 
         if (replacement.length == 0) {
-            listener.contentEmpty();
+            report(replacement, listener::contentEmpty);
             return;
         }
 
-        NbtTag root;
+        Thread.ofVirtual().name("railroad-nbt-parse").start(() -> report(replacement, parse(replacement)));
+    }
+
+    private Runnable parse(byte[] data) {
         try {
-            root = NbtParser.parse(replacement);
+            NbtTag root = NbtParser.parse(data);
+            return () -> listener.contentParsed(root);
         } catch (NbtParseException exception) {
-            listener.contentInvalid(exception);
-            return;
+            return () -> listener.contentInvalid(exception);
         }
+    }
 
-        listener.contentParsed(root);
+    private void report(byte[] reported, Runnable report) {
+        JavaFXUtils.runOnApplicationThread(() -> {
+            if (content == reported) {
+                report.run();
+            }
+        });
     }
 
     @Override
@@ -98,8 +106,7 @@ public final class NbtContentHost extends BinaryContentHost {
     }
 
     /**
-     * Receives the content of an NBT document on the thread that replaced it, which is the JavaFX application
-     * thread for reloads of external changes.
+     * Receives the content of an NBT document on the JavaFX application thread.
      */
     public interface Listener {
         /**

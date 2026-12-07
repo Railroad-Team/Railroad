@@ -5,7 +5,11 @@ import dev.railroadide.railroad.ide.language.impl.NbtLanguageSupport;
 import dev.railroadide.railroad.ide.sst.document.api.DocumentId;
 import dev.railroadide.railroad.ide.ui.editor.EditorFileBacking;
 import dev.railroadide.railroad.ide.ui.editor.FileBackedEditor;
+import dev.railroadide.railroad.localization.L18n;
+import dev.railroadide.railroad.localization.Languages;
 import dev.railroadide.railroad.minecraft.nbt.NbtTag;
+import dev.railroadide.railroad.minecraft.nbt.NbtTagType;
+import dev.railroadide.railroad.minecraft.nbt.NbtTagTypeDefinition;
 import dev.railroadide.railroad.minecraft.nbt.snbt.SnbtParser;
 import javafx.application.Platform;
 import javafx.scene.Scene;
@@ -40,6 +44,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -222,10 +227,13 @@ public class NbtViewerPaneTest {
             });
 
             Files.write(file, replace(original, "Eggbert", "Eggbart"));
-            onFxThread(() -> {
+            TreeItem<NbtViewerPane.NbtNode> previousRoot = onFxThread(() -> {
+                TreeItem<NbtViewerPane.NbtNode> root = pane(view).treeView().getRoot();
                 handleExternalChange(view.fileEditor());
-                return null;
+                return root;
             });
+
+            await(() -> pane(view).treeView().getRoot() != previousRoot);
 
             onFxThread(() -> {
                 TreeView<NbtViewerPane.NbtNode> tree = pane(view).treeView();
@@ -354,6 +362,25 @@ public class NbtViewerPaneTest {
         });
     }
 
+    @Test
+    public void describesListsByTheirSizeAndElementType() throws Exception {
+        L18n.loadLanguage(Languages.EN_US);
+        onFxThread(() -> {
+            assertEquals("1 × Compound", listText(NbtTagType.COMPOUND, new NbtTag.CompoundTag(Map.of())));
+            assertEquals("2 × Int Array", listText(NbtTagType.INT_ARRAY, new NbtTag.IntArrayTag(new int[0]),
+                new NbtTag.IntArrayTag(new int[0])));
+            assertEquals("0", listText(NbtTagType.END));
+            return null;
+        });
+
+        assertEquals("Plugin Type", new NbtTagTypeDefinition<>((byte) 100, NbtTag.EndTag.class, "Plugin Type",
+            _ -> NbtTag.EndTag.readFromNbt()).displayName());
+    }
+
+    private static String listText(NbtTagType type, NbtTag... entries) {
+        return assertInstanceOf(Label.class, new NbtTag.ListTag(type.getId(), List.of(entries)).render()).getText();
+    }
+
     /**
      * Runs a copy action and returns what it put on the clipboard, restoring the clipboard's previous text after.
      */
@@ -396,7 +423,19 @@ public class NbtViewerPaneTest {
     }
 
     private static EditorOpenView open(Path file) throws Exception {
-        return onFxThread(() -> NbtLanguageSupport.INSTANCE.open(null, DocumentId.create(), file));
+        EditorOpenView view = onFxThread(
+            () -> NbtLanguageSupport.INSTANCE.open(null, DocumentId.create(), file));
+        await(() -> pane(view).getCenter() != null);
+        return view;
+    }
+
+    private static void await(BooleanSupplier condition) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        Callable<Boolean> check = condition::getAsBoolean;
+        while (!onFxThread(check)) {
+            assertTrue(System.nanoTime() < deadline, "Timed out");
+            Thread.sleep(5);
+        }
     }
 
     private static NbtViewerPane pane(EditorOpenView view) {

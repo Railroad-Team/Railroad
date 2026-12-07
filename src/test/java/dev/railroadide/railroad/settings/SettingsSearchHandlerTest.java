@@ -59,4 +59,14 @@ public class SettingsSearchHandlerTest {
         assertEquals("projects", search.mostRelevantFolder("New Project Defaults"));
         assertEquals(Settings.DEFAULT_PROJECT_GROUP_ID.getCategory(), Settings.DEFAULT_PROJECT_AUTHOR.getCategory());
     }
+
+    @Test
+    public void findsTheNbtDepthSettingOnALabelledPage() {
+        Setting<Integer> setting = Settings.NBT_MAX_DEPTH;
+        assertEquals("minecraft", new SettingsSearchHandler(List.of(setting)).mostRelevantFolder("Nesting Depth"));
+        for (String key : List.of("settings.tree." + setting.getTreePath(), setting.getTitle(),
+            setting.getDescription(), setting.getCategory().title(), setting.getCategory().description())) {
+            assertTrue(L18n.hasTranslation(key), key);
+        }
+    }
 }

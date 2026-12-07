@@ -1,5 +1,6 @@
 package dev.railroadide.railroad.minecraft.nbt;
 
+import dev.railroadide.railroad.localization.L18n;
 import dev.railroadide.railroad.minecraft.nbt.snbt.SnbtParser;
 import javafx.scene.Node;
 import javafx.scene.control.Label;
@@ -527,8 +528,10 @@ public interface NbtTag {
         @Override
         public Node render() {
             NbtTagTypeDefinition<?> definition = NbtTagTypeRegistry.findByByteId(tagId);
-            String typeName = definition != null ? definition.name() : "Unknown";
-            return defaultRender(entries.size() + " entries of type " + typeName, "nbt-list");
+            String text = entries.isEmpty() || definition == null
+                ? String.valueOf(entries.size())
+                : L18n.localize("railroad.nbt.viewer.list", entries.size(), definition.displayName());
+            return defaultRender(text, "nbt-list");
         }
 
         @Override
