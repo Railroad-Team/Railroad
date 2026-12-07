@@ -1,6 +1,6 @@
 package dev.railroadide.railroad.minecraft.nbt.snbt;
 
-import dev.railroadide.railroad.minecraft.nbt.NbtParseException;
+import dev.railroadide.railroad.minecraft.nbt.io.exception.NbtParseException;
 
 /**
  * Reports invalid SNBT text together with where in the text the problem was found.

@@ -1,5 +1,12 @@
 package dev.railroadide.railroad.ide.ui.editor;
 
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermissions;
 import dev.railroadide.railroad.ide.sst.document.api.*;
 
 import java.io.IOException;
@@ -19,9 +26,43 @@ public abstract class BinaryContentHost implements EditorFileBacking.Host<byte[]
         return Files.readAllBytes(path);
     }
 
+    /**
+     * Writes the content to a temporary file beside the target and then moves it into place, so an interrupted save
+     * leaves the previous file intact.
+     */
     @Override
     public byte[] write(Path path, byte[] content) throws IOException {
-        Files.write(path, content, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
+        boolean replaces = Files.exists(path);
+        Path target = replaces ? path.toRealPath() : path.toAbsolutePath();
+        if (replaces && !Files.isWritable(target))
+            throw new AccessDeniedException(target.toString());
+
+        Path temporary = Files.createTempFile(target.getParent(), "." + target.getFileName(), ".tmp");
+        try {
+            try (FileChannel channel = FileChannel.open(temporary, StandardOpenOption.WRITE)) {
+                ByteBuffer buffer = ByteBuffer.wrap(content);
+                while (buffer.hasRemaining()) {
+                    channel.write(buffer);
+                }
+
+                channel.force(true);
+            }
+
+            if (Files.getFileStore(target.getParent()).supportsFileAttributeView(PosixFileAttributeView.class)) {
+                Files.setPosixFilePermissions(temporary, replaces
+                    ? Files.getPosixFilePermissions(target)
+                    : PosixFilePermissions.fromString("rw-r--r--"));
+            }
+
+            try {
+                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException _) {
+                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            Files.deleteIfExists(temporary);
+        }
+
         return content;
     }
 

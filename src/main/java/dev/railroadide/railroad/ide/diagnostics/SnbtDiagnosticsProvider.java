@@ -10,7 +10,7 @@ import dev.railroadide.railroad.ide.sst.request.api.CancellationToken;
 import dev.railroadide.railroad.ide.sst.request.api.Deadline;
 import dev.railroadide.railroad.ide.sst.request.api.FeatureRequestContext;
 import dev.railroadide.railroad.ide.sst.request.api.FeatureResult;
-import dev.railroadide.railroad.minecraft.nbt.NbtParseException;
+import dev.railroadide.railroad.minecraft.nbt.io.exception.NbtParseException;
 import dev.railroadide.railroad.minecraft.nbt.snbt.SnbtParseException;
 import dev.railroadide.railroad.minecraft.nbt.snbt.SnbtParser;
 import org.jetbrains.annotations.NotNull;

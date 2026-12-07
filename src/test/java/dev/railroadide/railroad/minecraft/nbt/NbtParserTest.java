@@ -1,5 +1,11 @@
 package dev.railroadide.railroad.minecraft.nbt;
 
+import dev.railroadide.railroad.minecraft.nbt.io.exception.NbtParseException;
+import dev.railroadide.railroad.minecraft.nbt.tag.NbtTag;
+import dev.railroadide.railroad.minecraft.nbt.tag.impl.*;
+import dev.railroadide.railroad.minecraft.nbt.tag.type.NbtTagType;
+import dev.railroadide.railroad.minecraft.nbt.tag.type.NbtTagTypeDefinition;
+import dev.railroadide.railroad.minecraft.nbt.tag.type.NbtTagTypeRegistry;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayOutputStream;
@@ -22,18 +28,18 @@ public class NbtParserTest {
 
     @Test
     public void wrapsTheNamedRootCompound() throws IOException {
-        NbtTag.CompoundTag root = assertInstanceOf(NbtTag.CompoundTag.class, parseFixture("all_tags.uncompressed.nbt"));
+        CompoundTag root = assertInstanceOf(CompoundTag.class, parseFixture("all_tags.uncompressed.nbt"));
         assertEquals(List.of("Level"), List.copyOf(root.entries().keySet()));
-        assertInstanceOf(NbtTag.CompoundTag.class, root.entries().get("Level"));
+        assertInstanceOf(CompoundTag.class, root.entries().get("Level"));
     }
 
     @Test
     public void keepsAnEmptyRootName() {
-        NbtTag.CompoundTag root = assertInstanceOf(NbtTag.CompoundTag.class,
+        CompoundTag root = assertInstanceOf(CompoundTag.class,
             NbtParser.parse(nbt(out -> rootCompound(out, "", body -> {
             }))));
 
-        assertEquals(Map.of("", new NbtTag.CompoundTag(Map.of())), root.entries());
+        assertEquals(Map.of("", new CompoundTag(Map.of())), root.entries());
     }
 
     @Test
@@ -43,29 +49,29 @@ public class NbtParserTest {
 
     @Test
     public void readsNumericTagsAtTheirLimits() throws IOException {
-        NbtTag.CompoundTag level = level();
-        assertEquals(Byte.MAX_VALUE, entry(level, "byteMax", NbtTag.ByteTag.class).value());
-        assertEquals(Byte.MIN_VALUE, entry(level, "byteMin", NbtTag.ByteTag.class).value());
-        assertEquals(Short.MAX_VALUE, entry(level, "shortMax", NbtTag.ShortTag.class).value());
-        assertEquals(Short.MIN_VALUE, entry(level, "shortMin", NbtTag.ShortTag.class).value());
-        assertEquals(Integer.MAX_VALUE, entry(level, "intMax", NbtTag.IntTag.class).value());
-        assertEquals(Integer.MIN_VALUE, entry(level, "intMin", NbtTag.IntTag.class).value());
-        assertEquals(Long.MAX_VALUE, entry(level, "longMax", NbtTag.LongTag.class).value());
-        assertEquals(Long.MIN_VALUE, entry(level, "longMin", NbtTag.LongTag.class).value());
+        CompoundTag level = level();
+        assertEquals(Byte.MAX_VALUE, entry(level, "byteMax", ByteTag.class).value());
+        assertEquals(Byte.MIN_VALUE, entry(level, "byteMin", ByteTag.class).value());
+        assertEquals(Short.MAX_VALUE, entry(level, "shortMax", ShortTag.class).value());
+        assertEquals(Short.MIN_VALUE, entry(level, "shortMin", ShortTag.class).value());
+        assertEquals(Integer.MAX_VALUE, entry(level, "intMax", IntTag.class).value());
+        assertEquals(Integer.MIN_VALUE, entry(level, "intMin", IntTag.class).value());
+        assertEquals(Long.MAX_VALUE, entry(level, "longMax", LongTag.class).value());
+        assertEquals(Long.MIN_VALUE, entry(level, "longMin", LongTag.class).value());
     }
 
     @Test
     public void readsFloatingPointTagsExactly() throws IOException {
-        NbtTag.CompoundTag level = level();
-        assertEquals(0.49823147f, entry(level, "float", NbtTag.FloatTag.class).value());
-        assertEquals(0.4931287132182315, entry(level, "double", NbtTag.DoubleTag.class).value());
+        CompoundTag level = level();
+        assertEquals(0.49823147f, entry(level, "float", FloatTag.class).value());
+        assertEquals(0.4931287132182315, entry(level, "double", DoubleTag.class).value());
         assertEquals(Double.doubleToRawLongBits(-0.0),
-            Double.doubleToRawLongBits(entry(level, "negativeZero", NbtTag.DoubleTag.class).value()));
+            Double.doubleToRawLongBits(entry(level, "negativeZero", DoubleTag.class).value()));
     }
 
     @Test
     public void readsSpecialFloatingPointValues() {
-        NbtTag.CompoundTag level = parseLevel(out -> {
+        CompoundTag level = parseLevel(out -> {
             namedFloat(out, "nan", Float.NaN);
             namedFloat(out, "infinity", Float.POSITIVE_INFINITY);
             out.writeByte(NbtTagType.DOUBLE.getId());
@@ -73,46 +79,46 @@ public class NbtParserTest {
             out.writeDouble(Double.NEGATIVE_INFINITY);
         });
 
-        assertTrue(Float.isNaN(entry(level, "nan", NbtTag.FloatTag.class).value()));
-        assertEquals(Float.POSITIVE_INFINITY, entry(level, "infinity", NbtTag.FloatTag.class).value());
-        assertEquals(Double.NEGATIVE_INFINITY, entry(level, "negativeInfinity", NbtTag.DoubleTag.class).value());
+        assertTrue(Float.isNaN(entry(level, "nan", FloatTag.class).value()));
+        assertEquals(Float.POSITIVE_INFINITY, entry(level, "infinity", FloatTag.class).value());
+        assertEquals(Double.NEGATIVE_INFINITY, entry(level, "negativeInfinity", DoubleTag.class).value());
     }
 
     @Test
     public void readsStringsAsModifiedUtf8() throws IOException {
-        NbtTag.CompoundTag level = level();
-        assertEquals("HELLO WORLD THIS IS A TEST STRING ÅÄÖ!", entry(level, "string", NbtTag.StringTag.class).value());
-        assertEquals("", entry(level, "emptyString", NbtTag.StringTag.class).value());
-        assertEquals("null:\0 euro:€ emoji:😀", entry(level, "modifiedUtf8", NbtTag.StringTag.class).value());
+        CompoundTag level = level();
+        assertEquals("HELLO WORLD THIS IS A TEST STRING ÅÄÖ!", entry(level, "string", StringTag.class).value());
+        assertEquals("", entry(level, "emptyString", StringTag.class).value());
+        assertEquals("null:\0 euro:€ emoji:😀", entry(level, "modifiedUtf8", StringTag.class).value());
     }
 
     @Test
     public void readsUnusualEntryNames() throws IOException {
-        NbtTag.CompoundTag level = level();
-        assertEquals("this tag has an empty name", entry(level, "", NbtTag.StringTag.class).value());
-        assertEquals("quoted key", entry(level, "key with spaces", NbtTag.StringTag.class).value());
-        assertEquals("non-ASCII key", entry(level, "ключ", NbtTag.StringTag.class).value());
+        CompoundTag level = level();
+        assertEquals("this tag has an empty name", entry(level, "", StringTag.class).value());
+        assertEquals("quoted key", entry(level, "key with spaces", StringTag.class).value());
+        assertEquals("non-ASCII key", entry(level, "ключ", StringTag.class).value());
     }
 
     @Test
     public void readsArrays() throws IOException {
-        NbtTag.CompoundTag level = level();
+        CompoundTag level = level();
         byte[] expectedBytes = new byte[1000];
         for (int index = 0; index < expectedBytes.length; index++) {
             expectedBytes[index] = (byte) ((index * index * 255 + index * 7) % 100);
         }
 
-        assertArrayEquals(expectedBytes, entry(level, "byteArray", NbtTag.ByteArrayTag.class).value());
-        assertArrayEquals(new byte[0], entry(level, "emptyByteArray", NbtTag.ByteArrayTag.class).value());
+        assertArrayEquals(expectedBytes, entry(level, "byteArray", ByteArrayTag.class).value());
+        assertArrayEquals(new byte[0], entry(level, "emptyByteArray", ByteArrayTag.class).value());
         assertArrayEquals(new int[]{0, 1, -1, Integer.MAX_VALUE, Integer.MIN_VALUE},
-            entry(level, "intArray", NbtTag.IntArrayTag.class).value());
+            entry(level, "intArray", IntArrayTag.class).value());
         assertArrayEquals(new long[]{0, 1, -1, Long.MAX_VALUE, Long.MIN_VALUE},
-            entry(level, "longArray", NbtTag.LongArrayTag.class).value());
+            entry(level, "longArray", LongArrayTag.class).value());
     }
 
     @Test
     public void readsEmptyIntAndLongArrays() {
-        NbtTag.CompoundTag level = parseLevel(out -> {
+        CompoundTag level = parseLevel(out -> {
             out.writeByte(NbtTagType.INT_ARRAY.getId());
             out.writeUTF("ints");
             out.writeInt(0);
@@ -121,97 +127,97 @@ public class NbtParserTest {
             out.writeInt(0);
         });
 
-        assertArrayEquals(new int[0], entry(level, "ints", NbtTag.IntArrayTag.class).value());
-        assertArrayEquals(new long[0], entry(level, "longs", NbtTag.LongArrayTag.class).value());
+        assertArrayEquals(new int[0], entry(level, "ints", IntArrayTag.class).value());
+        assertArrayEquals(new long[0], entry(level, "longs", LongArrayTag.class).value());
     }
 
     @Test
     public void readsListsWithTheirElementType() throws IOException {
-        NbtTag.CompoundTag level = level();
-        NbtTag.ListTag longs = entry(level, "listOfLongs", NbtTag.ListTag.class);
+        CompoundTag level = level();
+        ListTag longs = entry(level, "listOfLongs", ListTag.class);
         assertEquals(NbtTagType.LONG.getId(), longs.tagId());
-        assertEquals(List.of(new NbtTag.LongTag(11), new NbtTag.LongTag(12), new NbtTag.LongTag(13),
-            new NbtTag.LongTag(14), new NbtTag.LongTag(15)), longs.entries());
+        assertEquals(List.of(new LongTag(11), new LongTag(12), new LongTag(13),
+            new LongTag(14), new LongTag(15)), longs.entries());
 
-        NbtTag.ListTag strings = entry(level, "listOfStrings", NbtTag.ListTag.class);
+        ListTag strings = entry(level, "listOfStrings", ListTag.class);
         assertEquals(NbtTagType.STRING.getId(), strings.tagId());
-        assertEquals(List.of(new NbtTag.StringTag("a"), new NbtTag.StringTag("b"), new NbtTag.StringTag("")),
+        assertEquals(List.of(new StringTag("a"), new StringTag("b"), new StringTag("")),
             strings.entries());
     }
 
     @Test
     public void readsEmptyListsOfAnyElementType() throws IOException {
-        NbtTag.CompoundTag level = level();
-        assertEquals(new NbtTag.ListTag(NbtTagType.END.getId(), List.of()),
-            entry(level, "emptyListOfEnd", NbtTag.ListTag.class));
-        assertEquals(new NbtTag.ListTag(NbtTagType.BYTE.getId(), List.of()),
-            entry(level, "emptyListOfByte", NbtTag.ListTag.class));
-        assertEquals(new NbtTag.ListTag(NbtTagType.COMPOUND.getId(), List.of()),
-            entry(level, "emptyListOfCompound", NbtTag.ListTag.class));
+        CompoundTag level = level();
+        assertEquals(new ListTag(NbtTagType.END.getId(), List.of()),
+            entry(level, "emptyListOfEnd", ListTag.class));
+        assertEquals(new ListTag(NbtTagType.BYTE.getId(), List.of()),
+            entry(level, "emptyListOfByte", ListTag.class));
+        assertEquals(new ListTag(NbtTagType.COMPOUND.getId(), List.of()),
+            entry(level, "emptyListOfCompound", ListTag.class));
     }
 
     @Test
     public void readsNestedLists() throws IOException {
-        NbtTag.ListTag lists = entry(level(), "listOfLists", NbtTag.ListTag.class);
+        ListTag lists = entry(level(), "listOfLists", ListTag.class);
         assertEquals(NbtTagType.LIST.getId(), lists.tagId());
         assertEquals(List.of(
-            new NbtTag.ListTag(NbtTagType.INT.getId(), List.of(new NbtTag.IntTag(1), new NbtTag.IntTag(2))),
-            new NbtTag.ListTag(NbtTagType.END.getId(), List.of()),
-            new NbtTag.ListTag(NbtTagType.STRING.getId(), List.of(new NbtTag.StringTag("x")))), lists.entries());
+            new ListTag(NbtTagType.INT.getId(), List.of(new IntTag(1), new IntTag(2))),
+            new ListTag(NbtTagType.END.getId(), List.of()),
+            new ListTag(NbtTagType.STRING.getId(), List.of(new StringTag("x")))), lists.entries());
     }
 
     @Test
     public void readsListsOfCompoundsAndArrays() throws IOException {
-        NbtTag.CompoundTag level = level();
-        NbtTag.ListTag compounds = entry(level, "listOfCompounds", NbtTag.ListTag.class);
+        CompoundTag level = level();
+        ListTag compounds = entry(level, "listOfCompounds", ListTag.class);
         assertEquals(NbtTagType.COMPOUND.getId(), compounds.tagId());
         assertEquals(3, compounds.entries().size());
         for (int index = 0; index < 2; index++) {
-            NbtTag.CompoundTag compound = assertInstanceOf(NbtTag.CompoundTag.class, compounds.entries().get(index));
+            CompoundTag compound = assertInstanceOf(CompoundTag.class, compounds.entries().get(index));
             assertEquals(List.of("name", "created-on"), List.copyOf(compound.entries().keySet()));
-            assertEquals("Compound tag #" + index, entry(compound, "name", NbtTag.StringTag.class).value());
-            assertEquals(1264099775885L, entry(compound, "created-on", NbtTag.LongTag.class).value());
+            assertEquals("Compound tag #" + index, entry(compound, "name", StringTag.class).value());
+            assertEquals(1264099775885L, entry(compound, "created-on", LongTag.class).value());
         }
 
-        assertEquals(new NbtTag.CompoundTag(Map.of()), compounds.entries().get(2));
+        assertEquals(new CompoundTag(Map.of()), compounds.entries().get(2));
 
-        NbtTag.ListTag arrays = entry(level, "listOfByteArrays", NbtTag.ListTag.class);
+        ListTag arrays = entry(level, "listOfByteArrays", ListTag.class);
         assertEquals(NbtTagType.BYTE_ARRAY.getId(), arrays.tagId());
         assertArrayEquals(new byte[]{1, 2, 3},
-            assertInstanceOf(NbtTag.ByteArrayTag.class, arrays.entries().get(0)).value());
-        assertArrayEquals(new byte[0], assertInstanceOf(NbtTag.ByteArrayTag.class, arrays.entries().get(1)).value());
+            assertInstanceOf(ByteArrayTag.class, arrays.entries().get(0)).value());
+        assertArrayEquals(new byte[0], assertInstanceOf(ByteArrayTag.class, arrays.entries().get(1)).value());
     }
 
     @Test
     public void readsNestedCompounds() throws IOException {
-        NbtTag.CompoundTag level = level();
-        assertEquals(new NbtTag.CompoundTag(Map.of()), level.entries().get("emptyCompound"));
+        CompoundTag level = level();
+        assertEquals(new CompoundTag(Map.of()), level.entries().get("emptyCompound"));
 
-        NbtTag.CompoundTag nested = entry(level, "nested compound test", NbtTag.CompoundTag.class);
+        CompoundTag nested = entry(level, "nested compound test", CompoundTag.class);
         assertEquals(List.of("egg", "ham"), List.copyOf(nested.entries().keySet()));
-        NbtTag.CompoundTag egg = entry(nested, "egg", NbtTag.CompoundTag.class);
-        assertEquals("Eggbert", entry(egg, "name", NbtTag.StringTag.class).value());
-        assertEquals(0.5f, entry(egg, "value", NbtTag.FloatTag.class).value());
-        NbtTag.CompoundTag ham = entry(nested, "ham", NbtTag.CompoundTag.class);
-        assertEquals("Hampus", entry(ham, "name", NbtTag.StringTag.class).value());
-        assertEquals(0.75f, entry(ham, "value", NbtTag.FloatTag.class).value());
+        CompoundTag egg = entry(nested, "egg", CompoundTag.class);
+        assertEquals("Eggbert", entry(egg, "name", StringTag.class).value());
+        assertEquals(0.5f, entry(egg, "value", FloatTag.class).value());
+        CompoundTag ham = entry(nested, "ham", CompoundTag.class);
+        assertEquals("Hampus", entry(ham, "name", StringTag.class).value());
+        assertEquals(0.75f, entry(ham, "value", FloatTag.class).value());
     }
 
     @Test
     public void readsDeeplyNestedCompounds() throws IOException {
-        NbtTag.CompoundTag current = entry(level(), "deep", NbtTag.CompoundTag.class);
+        CompoundTag current = entry(level(), "deep", CompoundTag.class);
         for (int depth = 0; depth < 32; depth++) {
-            current = entry(current, "next", NbtTag.CompoundTag.class);
+            current = entry(current, "next", CompoundTag.class);
         }
 
-        assertEquals(Map.of("bottom", new NbtTag.StringTag("reached")), current.entries());
+        assertEquals(Map.of("bottom", new StringTag("reached")), current.entries());
     }
 
     @Test
     public void acceptsNestingWellWithinTheDepthLimit() {
-        NbtTag.CompoundTag current = parseLevel(out -> nestedCompounds(out, 500));
+        CompoundTag current = parseLevel(out -> nestedCompounds(out, 500));
         for (int depth = 0; depth < 500; depth++) {
-            current = entry(current, "next", NbtTag.CompoundTag.class);
+            current = entry(current, "next", CompoundTag.class);
         }
 
         assertTrue(current.entries().isEmpty());
@@ -219,17 +225,17 @@ public class NbtParserTest {
 
     @Test
     public void exposesChildrenWithIndexLabels() throws IOException {
-        NbtTag.CompoundTag level = level();
+        CompoundTag level = level();
         assertEquals(List.of("[0]", "[1]", "[2]", "[3]", "[4]"),
-            List.copyOf(entry(level, "intArray", NbtTag.IntArrayTag.class).children().keySet()));
-        assertEquals(new NbtTag.LongTag(Long.MIN_VALUE),
-            entry(level, "longArray", NbtTag.LongArrayTag.class).children().get("[4]"));
-        assertEquals(new NbtTag.ByteTag((byte) 62), entry(level, "byteArray", NbtTag.ByteArrayTag.class).children()
+            List.copyOf(entry(level, "intArray", IntArrayTag.class).children().keySet()));
+        assertEquals(new LongTag(Long.MIN_VALUE),
+            entry(level, "longArray", LongArrayTag.class).children().get("[4]"));
+        assertEquals(new ByteTag((byte) 62), entry(level, "byteArray", ByteArrayTag.class).children()
             .get("[1]"));
-        assertEquals(new NbtTag.StringTag(""), entry(level, "listOfStrings", NbtTag.ListTag.class).children()
+        assertEquals(new StringTag(""), entry(level, "listOfStrings", ListTag.class).children()
             .get("[2]"));
         assertEquals(LEVEL_KEYS, List.copyOf(level.children().keySet()));
-        assertTrue(entry(level, "string", NbtTag.StringTag.class).children().isEmpty());
+        assertTrue(entry(level, "string", StringTag.class).children().isEmpty());
     }
 
     @Test
@@ -403,7 +409,7 @@ public class NbtParserTest {
                 reader -> new CustomTag(reader.readShort()));
         }
 
-        NbtTag.CompoundTag level = parseLevel(out -> {
+        CompoundTag level = parseLevel(out -> {
             out.writeByte(customId);
             out.writeUTF("custom");
             out.writeShort(1234);
@@ -416,7 +422,7 @@ public class NbtParserTest {
         });
 
         assertEquals(new CustomTag((short) 1234), level.entries().get("custom"));
-        assertEquals(new NbtTag.ListTag(customId, List.of(new CustomTag((short) 1), new CustomTag((short) 2))),
+        assertEquals(new ListTag(customId, List.of(new CustomTag((short) 1), new CustomTag((short) 2))),
             level.entries().get("customs"));
     }
 
@@ -437,18 +443,18 @@ public class NbtParserTest {
         }
     }
 
-    private static NbtTag.CompoundTag level() throws IOException {
-        NbtTag.CompoundTag root = assertInstanceOf(NbtTag.CompoundTag.class, parseFixture("all_tags.uncompressed.nbt"));
-        return entry(root, "Level", NbtTag.CompoundTag.class);
+    private static CompoundTag level() throws IOException {
+        CompoundTag root = assertInstanceOf(CompoundTag.class, parseFixture("all_tags.uncompressed.nbt"));
+        return entry(root, "Level", CompoundTag.class);
     }
 
-    private static NbtTag.CompoundTag parseLevel(NbtWriter body) {
-        NbtTag.CompoundTag root = assertInstanceOf(NbtTag.CompoundTag.class,
+    private static CompoundTag parseLevel(NbtWriter body) {
+        CompoundTag root = assertInstanceOf(CompoundTag.class,
             NbtParser.parse(nbt(out -> rootCompound(out, "Level", body))));
-        return entry(root, "Level", NbtTag.CompoundTag.class);
+        return entry(root, "Level", CompoundTag.class);
     }
 
-    private static <T extends NbtTag> T entry(NbtTag.CompoundTag compound, String name, Class<T> type) {
+    private static <T extends NbtTag> T entry(CompoundTag compound, String name, Class<T> type) {
         return assertInstanceOf(type, compound.entries().get(name), name);
     }
 
@@ -507,6 +513,11 @@ public class NbtParserTest {
         @Override
         public void writeSnbt(StringBuilder builder, int indentLevel, boolean prettyPrint) {
             builder.append(value).append('s');
+        }
+
+        @Override
+        public void write(dev.railroadide.railroad.minecraft.nbt.io.NbtWriter writer) {
+            writer.writeShort(value);
         }
     }
 }

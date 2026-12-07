@@ -1,4 +1,6 @@
-package dev.railroadide.railroad.minecraft.nbt;
+package dev.railroadide.railroad.minecraft.nbt.io;
+
+import dev.railroadide.railroad.minecraft.nbt.io.exception.NbtParseException;
 
 /**
  * Sequential access to binary NBT payloads, with checks for collection lengths and nesting depth.

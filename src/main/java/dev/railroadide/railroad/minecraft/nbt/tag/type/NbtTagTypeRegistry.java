@@ -1,5 +1,14 @@
-package dev.railroadide.railroad.minecraft.nbt;
+package dev.railroadide.railroad.minecraft.nbt.tag.type;
 
+import dev.railroadide.railroad.minecraft.nbt.NbtValueEditor;
+import dev.railroadide.railroad.minecraft.nbt.TextNbtValueEditor;
+import org.jspecify.annotations.Nullable;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Supplier;
+import dev.railroadide.railroad.minecraft.nbt.io.NbtReader;
+import dev.railroadide.railroad.minecraft.nbt.tag.NbtTag;
+import dev.railroadide.railroad.minecraft.nbt.tag.impl.*;
 import dev.railroadide.railroad.registry.BasicRegistry;
 import dev.railroadide.railroad.registry.Registry;
 import org.jetbrains.annotations.ApiStatus;
@@ -51,6 +60,30 @@ public final class NbtTagTypeRegistry {
         }
 
         return null;
+    }
+
+    /**
+     * Returns the definition of a tag's type.
+     *
+     * @param tag tag of a registered type
+     * @return definition registered for the tag's exact class
+     * @throws IllegalArgumentException if the type is unregistered
+     */
+    public static NbtTagTypeDefinition<?> findByTag(NbtTag tag) {
+        NbtTagTypeDefinition<?> definition = findByClass(tag.getClass());
+        if (definition == null)
+            throw new IllegalArgumentException("Unregistered NBT tag type: " + tag.getClass().getName());
+
+        return definition;
+    }
+
+    /**
+     * Returns every registered definition.
+     *
+     * @return registered definitions
+     */
+    public static List<NbtTagTypeDefinition<?>> values() {
+        return REGISTRY.values();
     }
 
     /**
@@ -109,7 +142,7 @@ public final class NbtTagTypeRegistry {
         boolean displayed
     ) {
         String name = clazz.getSimpleName();
-        var definition = new NbtTagTypeDefinition<>(id, clazz, name, readerFunction, displayed);
+        var definition = new NbtTagTypeDefinition<T>(id, clazz, name, readerFunction, displayed, null, null);
         register(identifier, definition);
     }
 
@@ -130,30 +163,54 @@ public final class NbtTagTypeRegistry {
     }
 
     private static void registerDefaults() {
-        registerDefault("end", NbtTagType.END, NbtTag.EndTag.class, _ -> NbtTag.EndTag.readFromNbt());
-        registerDefault("byte", NbtTagType.BYTE, NbtTag.ByteTag.class, NbtTag.ByteTag::readFromNbt);
-        registerDefault("short", NbtTagType.SHORT, NbtTag.ShortTag.class, NbtTag.ShortTag::readFromNbt);
-        registerDefault("int", NbtTagType.INT, NbtTag.IntTag.class, NbtTag.IntTag::readFromNbt);
-        registerDefault("long", NbtTagType.LONG, NbtTag.LongTag.class, NbtTag.LongTag::readFromNbt);
-        registerDefault("float", NbtTagType.FLOAT, NbtTag.FloatTag.class, NbtTag.FloatTag::readFromNbt);
-        registerDefault("double", NbtTagType.DOUBLE, NbtTag.DoubleTag.class, NbtTag.DoubleTag::readFromNbt);
-        registerDefault("byte_array", NbtTagType.BYTE_ARRAY, NbtTag.ByteArrayTag.class,
-            NbtTag.ByteArrayTag::readFromNbt);
-        registerDefault("string", NbtTagType.STRING, NbtTag.StringTag.class, NbtTag.StringTag::readFromNbt);
-        registerDefault("list", NbtTagType.LIST, NbtTag.ListTag.class, NbtTag.ListTag::readFromNbt);
-        registerDefault("compound", NbtTagType.COMPOUND, NbtTag.CompoundTag.class, NbtTag.CompoundTag::readFromNbt);
-        registerDefault("int_array", NbtTagType.INT_ARRAY, NbtTag.IntArrayTag.class, NbtTag.IntArrayTag::readFromNbt);
-        registerDefault("long_array", NbtTagType.LONG_ARRAY, NbtTag.LongArrayTag.class,
-            NbtTag.LongArrayTag::readFromNbt);
+        registerDefault("end", NbtTagType.END, EndTag.class, _ -> EndTag.readFromNbt(), null, null);
+        registerDefault("byte", NbtTagType.BYTE, ByteTag.class, ByteTag::readFromNbt,
+            tag -> TextNbtValueEditor.integer(tag.value(), Byte.MIN_VALUE, Byte.MAX_VALUE,
+                value -> new ByteTag(value.byteValue())),
+            () -> new ByteTag((byte) 0));
+        registerDefault("short", NbtTagType.SHORT, ShortTag.class, ShortTag::readFromNbt,
+            tag -> TextNbtValueEditor.integer(tag.value(), Short.MIN_VALUE, Short.MAX_VALUE,
+                value -> new ShortTag(value.shortValue())),
+            () -> new ShortTag((short) 0));
+        registerDefault("int", NbtTagType.INT, IntTag.class, IntTag::readFromNbt,
+            tag -> TextNbtValueEditor.integer(tag.value(), Integer.MIN_VALUE, Integer.MAX_VALUE,
+                value -> new IntTag(value.intValue())),
+            () -> new IntTag(0));
+        registerDefault("long", NbtTagType.LONG, LongTag.class, LongTag::readFromNbt,
+            tag -> TextNbtValueEditor.integer(tag.value(), Long.MIN_VALUE, Long.MAX_VALUE,
+                value -> new LongTag(value)),
+            () -> new LongTag(0));
+        registerDefault("float", NbtTagType.FLOAT, FloatTag.class, FloatTag::readFromNbt,
+            tag -> TextNbtValueEditor.decimal(String.valueOf(tag.value()),
+                text -> new FloatTag(Float.parseFloat(text))),
+            () -> new FloatTag(0));
+        registerDefault("double", NbtTagType.DOUBLE, DoubleTag.class, DoubleTag::readFromNbt,
+            tag -> TextNbtValueEditor.decimal(String.valueOf(tag.value()),
+                text -> new DoubleTag(Double.parseDouble(text))),
+            () -> new DoubleTag(0));
+        registerDefault("byte_array", NbtTagType.BYTE_ARRAY, ByteArrayTag.class, ByteArrayTag::readFromNbt, null,
+            () -> new ByteArrayTag(new byte[0]));
+        registerDefault("string", NbtTagType.STRING, StringTag.class, StringTag::readFromNbt,
+            TextNbtValueEditor::string, () -> new StringTag(""));
+        registerDefault("list", NbtTagType.LIST, ListTag.class, ListTag::readFromNbt, null,
+            () -> new ListTag(NbtTagType.END.getId(), List.of()));
+        registerDefault("compound", NbtTagType.COMPOUND, CompoundTag.class, CompoundTag::readFromNbt, null,
+            () -> new CompoundTag(Map.of()));
+        registerDefault("int_array", NbtTagType.INT_ARRAY, IntArrayTag.class, IntArrayTag::readFromNbt, null,
+            () -> new IntArrayTag(new int[0]));
+        registerDefault("long_array", NbtTagType.LONG_ARRAY, LongArrayTag.class, LongArrayTag::readFromNbt, null,
+            () -> new LongArrayTag(new long[0]));
     }
 
     private static <T extends NbtTag> void registerDefault(
         String name,
         NbtTagType type,
         Class<T> clazz,
-        Function<NbtReader, T> readerFunction
+        Function<NbtReader, T> readerFunction,
+        @Nullable Function<T, NbtValueEditor<T>> editor,
+        @Nullable Supplier<T> defaultValueSupplier
     ) {
-        register("railroad:" + name,
-            new NbtTagTypeDefinition<>(type.getId(), clazz, "railroad.nbt.type." + name, readerFunction));
+        register("railroad:" + name, new NbtTagTypeDefinition<>(type.getId(), clazz, "railroad.nbt.type." + name,
+            readerFunction, true, editor, defaultValueSupplier));
     }
 }

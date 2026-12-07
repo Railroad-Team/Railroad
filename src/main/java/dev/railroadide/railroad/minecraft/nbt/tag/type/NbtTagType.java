@@ -1,4 +1,4 @@
-package dev.railroadide.railroad.minecraft.nbt;
+package dev.railroadide.railroad.minecraft.nbt.tag.type;
 
 /**
  * Built-in NBT tag types and their binary identifiers.

@@ -1,4 +1,4 @@
-package dev.railroadide.railroad.minecraft.nbt;
+package dev.railroadide.railroad.minecraft.nbt.io.exception;
 
 /**
  * Signals a failure to decode binary NBT or parse its string representation.

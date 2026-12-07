@@ -1,9 +1,10 @@
 package dev.railroadide.railroad.minecraft.nbt.snbt;
 
-import dev.railroadide.railroad.minecraft.nbt.NbtParseException;
-import dev.railroadide.railroad.minecraft.nbt.NbtParser;
-import dev.railroadide.railroad.minecraft.nbt.NbtTag;
-import dev.railroadide.railroad.minecraft.nbt.NbtTagType;
+import dev.railroadide.railroad.minecraft.nbt.*;
+import dev.railroadide.railroad.minecraft.nbt.io.exception.NbtParseException;
+import dev.railroadide.railroad.minecraft.nbt.tag.NbtTag;
+import dev.railroadide.railroad.minecraft.nbt.tag.impl.*;
+import dev.railroadide.railroad.minecraft.nbt.tag.type.NbtTagType;
 import dev.railroadide.railroad.settings.Settings;
 import org.junit.jupiter.api.Test;
 
@@ -18,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.*;
 public class SnbtParserTest {
     @Test
     public void parsesTheAllTagsFixtureLikeTheBinaryFile() throws IOException {
-        NbtTag.CompoundTag binaryRoot = assertInstanceOf(NbtTag.CompoundTag.class,
+        CompoundTag binaryRoot = assertInstanceOf(CompoundTag.class,
             NbtParser.parse(fixture("all_tags.uncompressed.nbt")));
         NbtTag snbt = SnbtParser.parse(new String(fixture("all_tags.snbt"), StandardCharsets.UTF_8));
 
@@ -27,7 +28,7 @@ public class SnbtParserTest {
 
     @Test
     public void parsesWrittenSnbtBackToTheSameTree() throws IOException {
-        NbtTag.CompoundTag binaryRoot = assertInstanceOf(NbtTag.CompoundTag.class,
+        CompoundTag binaryRoot = assertInstanceOf(CompoundTag.class,
             NbtParser.parse(fixture("all_tags.uncompressed.nbt")));
         NbtTag level = binaryRoot.entries().get("Level");
         for (boolean prettyPrint : new boolean[]{false, true}) {
@@ -39,30 +40,30 @@ public class SnbtParserTest {
 
     @Test
     public void parsesEveryNumericSuffix() {
-        assertEquals(new NbtTag.ByteTag((byte) 1), SnbtParser.parse("1b"));
-        assertEquals(new NbtTag.ByteTag((byte) 1), SnbtParser.parse("1B"));
-        assertEquals(new NbtTag.ShortTag((short) 2), SnbtParser.parse("2s"));
-        assertEquals(new NbtTag.ShortTag((short) 2), SnbtParser.parse("2S"));
-        assertEquals(new NbtTag.IntTag(3), SnbtParser.parse("3"));
-        assertEquals(new NbtTag.LongTag(4), SnbtParser.parse("4L"));
-        assertEquals(new NbtTag.LongTag(4), SnbtParser.parse("4l"));
-        assertEquals(new NbtTag.FloatTag(5.5f), SnbtParser.parse("5.5f"));
-        assertEquals(new NbtTag.FloatTag(5.5f), SnbtParser.parse("5.5F"));
-        assertEquals(new NbtTag.DoubleTag(6.5), SnbtParser.parse("6.5d"));
-        assertEquals(new NbtTag.DoubleTag(6.5), SnbtParser.parse("6.5D"));
-        assertEquals(new NbtTag.DoubleTag(7.5), SnbtParser.parse("7.5"));
+        assertEquals(new ByteTag((byte) 1), SnbtParser.parse("1b"));
+        assertEquals(new ByteTag((byte) 1), SnbtParser.parse("1B"));
+        assertEquals(new ShortTag((short) 2), SnbtParser.parse("2s"));
+        assertEquals(new ShortTag((short) 2), SnbtParser.parse("2S"));
+        assertEquals(new IntTag(3), SnbtParser.parse("3"));
+        assertEquals(new LongTag(4), SnbtParser.parse("4L"));
+        assertEquals(new LongTag(4), SnbtParser.parse("4l"));
+        assertEquals(new FloatTag(5.5f), SnbtParser.parse("5.5f"));
+        assertEquals(new FloatTag(5.5f), SnbtParser.parse("5.5F"));
+        assertEquals(new DoubleTag(6.5), SnbtParser.parse("6.5d"));
+        assertEquals(new DoubleTag(6.5), SnbtParser.parse("6.5D"));
+        assertEquals(new DoubleTag(7.5), SnbtParser.parse("7.5"));
     }
 
     @Test
     public void parsesNumbersAtTheirLimits() {
-        assertEquals(new NbtTag.ByteTag(Byte.MAX_VALUE), SnbtParser.parse("127b"));
-        assertEquals(new NbtTag.ByteTag(Byte.MIN_VALUE), SnbtParser.parse("-128b"));
-        assertEquals(new NbtTag.ShortTag(Short.MAX_VALUE), SnbtParser.parse("32767s"));
-        assertEquals(new NbtTag.ShortTag(Short.MIN_VALUE), SnbtParser.parse("-32768s"));
-        assertEquals(new NbtTag.IntTag(Integer.MAX_VALUE), SnbtParser.parse("2147483647"));
-        assertEquals(new NbtTag.IntTag(Integer.MIN_VALUE), SnbtParser.parse("-2147483648"));
-        assertEquals(new NbtTag.LongTag(Long.MAX_VALUE), SnbtParser.parse("9223372036854775807L"));
-        assertEquals(new NbtTag.LongTag(Long.MIN_VALUE), SnbtParser.parse("-9223372036854775808L"));
+        assertEquals(new ByteTag(Byte.MAX_VALUE), SnbtParser.parse("127b"));
+        assertEquals(new ByteTag(Byte.MIN_VALUE), SnbtParser.parse("-128b"));
+        assertEquals(new ShortTag(Short.MAX_VALUE), SnbtParser.parse("32767s"));
+        assertEquals(new ShortTag(Short.MIN_VALUE), SnbtParser.parse("-32768s"));
+        assertEquals(new IntTag(Integer.MAX_VALUE), SnbtParser.parse("2147483647"));
+        assertEquals(new IntTag(Integer.MIN_VALUE), SnbtParser.parse("-2147483648"));
+        assertEquals(new LongTag(Long.MAX_VALUE), SnbtParser.parse("9223372036854775807L"));
+        assertEquals(new LongTag(Long.MIN_VALUE), SnbtParser.parse("-9223372036854775808L"));
     }
 
     @Test
@@ -75,36 +76,36 @@ public class SnbtParserTest {
 
     @Test
     public void parsesSignedNumbers() {
-        assertEquals(new NbtTag.IntTag(5), SnbtParser.parse("+5"));
-        assertEquals(new NbtTag.IntTag(-5), SnbtParser.parse("-5"));
-        assertEquals(new NbtTag.ByteTag((byte) -5), SnbtParser.parse("-5b"));
-        assertEquals(new NbtTag.FloatTag(1.5f), SnbtParser.parse("+1.5f"));
-        assertEquals(new NbtTag.DoubleTag(-1.5), SnbtParser.parse("-1.5"));
+        assertEquals(new IntTag(5), SnbtParser.parse("+5"));
+        assertEquals(new IntTag(-5), SnbtParser.parse("-5"));
+        assertEquals(new ByteTag((byte) -5), SnbtParser.parse("-5b"));
+        assertEquals(new FloatTag(1.5f), SnbtParser.parse("+1.5f"));
+        assertEquals(new DoubleTag(-1.5), SnbtParser.parse("-1.5"));
     }
 
     @Test
     public void parsesEveryDecimalForm() {
-        assertEquals(new NbtTag.DoubleTag(3), SnbtParser.parse("3."));
-        assertEquals(new NbtTag.DoubleTag(0.5), SnbtParser.parse(".5"));
-        assertEquals(new NbtTag.DoubleTag(1500), SnbtParser.parse("1.5e3"));
-        assertEquals(new NbtTag.DoubleTag(0.015), SnbtParser.parse("1.5E-2"));
-        assertEquals(new NbtTag.FloatTag(1000), SnbtParser.parse("1e3f"));
-        assertEquals(new NbtTag.FloatTag(2), SnbtParser.parse("2f"));
-        assertEquals(new NbtTag.DoubleTag(2), SnbtParser.parse("2d"));
+        assertEquals(new DoubleTag(3), SnbtParser.parse("3."));
+        assertEquals(new DoubleTag(0.5), SnbtParser.parse(".5"));
+        assertEquals(new DoubleTag(1500), SnbtParser.parse("1.5e3"));
+        assertEquals(new DoubleTag(0.015), SnbtParser.parse("1.5E-2"));
+        assertEquals(new FloatTag(1000), SnbtParser.parse("1e3f"));
+        assertEquals(new FloatTag(2), SnbtParser.parse("2f"));
+        assertEquals(new DoubleTag(2), SnbtParser.parse("2d"));
         assertEquals(Double.doubleToRawLongBits(-0.0),
-            Double.doubleToRawLongBits(assertInstanceOf(NbtTag.DoubleTag.class, SnbtParser.parse("-0.0")).value()));
+            Double.doubleToRawLongBits(assertInstanceOf(DoubleTag.class, SnbtParser.parse("-0.0")).value()));
     }
 
     @Test
     public void parsesNonFiniteValuesAsMinecraftWritesThem() {
-        assertTrue(Float.isNaN(assertInstanceOf(NbtTag.FloatTag.class, SnbtParser.parse("NaNf")).value()));
-        assertTrue(Double.isNaN(assertInstanceOf(NbtTag.DoubleTag.class, SnbtParser.parse("NaND")).value()));
-        assertEquals(new NbtTag.FloatTag(Float.POSITIVE_INFINITY), SnbtParser.parse("Infinityf"));
-        assertEquals(new NbtTag.FloatTag(Float.NEGATIVE_INFINITY), SnbtParser.parse("-InfinityF"));
-        assertEquals(new NbtTag.DoubleTag(Double.POSITIVE_INFINITY), SnbtParser.parse("+Infinityd"));
-        assertEquals(new NbtTag.DoubleTag(Double.NEGATIVE_INFINITY), SnbtParser.parse("-Infinityd"));
+        assertTrue(Float.isNaN(assertInstanceOf(FloatTag.class, SnbtParser.parse("NaNf")).value()));
+        assertTrue(Double.isNaN(assertInstanceOf(DoubleTag.class, SnbtParser.parse("NaND")).value()));
+        assertEquals(new FloatTag(Float.POSITIVE_INFINITY), SnbtParser.parse("Infinityf"));
+        assertEquals(new FloatTag(Float.NEGATIVE_INFINITY), SnbtParser.parse("-InfinityF"));
+        assertEquals(new DoubleTag(Double.POSITIVE_INFINITY), SnbtParser.parse("+Infinityd"));
+        assertEquals(new DoubleTag(Double.NEGATIVE_INFINITY), SnbtParser.parse("-Infinityd"));
         for (String word : List.of("NaN", "Infinity", "nanf", "infinityd", "NaNs")) {
-            assertEquals(new NbtTag.StringTag(word), SnbtParser.parse(word), word);
+            assertEquals(new StringTag(word), SnbtParser.parse(word), word);
         }
     }
 
@@ -118,41 +119,41 @@ public class SnbtParserTest {
     @Test
     public void readsNonNumericBareWordsAsStrings() {
         for (String word : List.of("abc", "minecraft_stone", "01", "1e5", "1.5.5", "truex", "1bb", "-", "a.b+c-d")) {
-            assertEquals(new NbtTag.StringTag(word), SnbtParser.parse(word), word);
+            assertEquals(new StringTag(word), SnbtParser.parse(word), word);
         }
     }
 
     @Test
     public void readsBooleansAsBytes() {
-        assertEquals(new NbtTag.ByteTag((byte) 1), SnbtParser.parse("true"));
-        assertEquals(new NbtTag.ByteTag((byte) 0), SnbtParser.parse("false"));
-        assertEquals(new NbtTag.ByteTag((byte) 1), SnbtParser.parse("TRUE"));
-        assertEquals(new NbtTag.ByteTag((byte) 0), SnbtParser.parse("False"));
+        assertEquals(new ByteTag((byte) 1), SnbtParser.parse("true"));
+        assertEquals(new ByteTag((byte) 0), SnbtParser.parse("false"));
+        assertEquals(new ByteTag((byte) 1), SnbtParser.parse("TRUE"));
+        assertEquals(new ByteTag((byte) 0), SnbtParser.parse("False"));
     }
 
     @Test
     public void parsesQuotedStrings() {
-        assertEquals(new NbtTag.StringTag("hello world"), SnbtParser.parse("\"hello world\""));
-        assertEquals(new NbtTag.StringTag("hello world"), SnbtParser.parse("'hello world'"));
-        assertEquals(new NbtTag.StringTag(""), SnbtParser.parse("\"\""));
-        assertEquals(new NbtTag.StringTag(""), SnbtParser.parse("''"));
-        assertEquals(new NbtTag.StringTag("say \"hi\""), SnbtParser.parse("'say \"hi\"'"));
-        assertEquals(new NbtTag.StringTag("it's"), SnbtParser.parse("\"it's\""));
-        assertEquals(new NbtTag.StringTag("123"), SnbtParser.parse("\"123\""));
-        assertEquals(new NbtTag.StringTag("true"), SnbtParser.parse("\"true\""));
-        assertEquals(new NbtTag.StringTag("minecraft:stone"), SnbtParser.parse("\"minecraft:stone\""));
-        assertEquals(new NbtTag.StringTag("line\nbreak"), SnbtParser.parse("\"line\nbreak\""));
+        assertEquals(new StringTag("hello world"), SnbtParser.parse("\"hello world\""));
+        assertEquals(new StringTag("hello world"), SnbtParser.parse("'hello world'"));
+        assertEquals(new StringTag(""), SnbtParser.parse("\"\""));
+        assertEquals(new StringTag(""), SnbtParser.parse("''"));
+        assertEquals(new StringTag("say \"hi\""), SnbtParser.parse("'say \"hi\"'"));
+        assertEquals(new StringTag("it's"), SnbtParser.parse("\"it's\""));
+        assertEquals(new StringTag("123"), SnbtParser.parse("\"123\""));
+        assertEquals(new StringTag("true"), SnbtParser.parse("\"true\""));
+        assertEquals(new StringTag("minecraft:stone"), SnbtParser.parse("\"minecraft:stone\""));
+        assertEquals(new StringTag("line\nbreak"), SnbtParser.parse("\"line\nbreak\""));
     }
 
     @Test
     public void parsesEscapeSequences() {
-        assertEquals(new NbtTag.StringTag("\\ \" ' \n \t \r \b \f"),
+        assertEquals(new StringTag("\\ \" ' \n \t \r \b \f"),
             SnbtParser.parse("\"\\\\ \\\" \\' \\n \\t \\r \\b \\f\""));
-        assertEquals(new NbtTag.StringTag("é"), SnbtParser.parse("\"\\u00e9\""));
-        assertEquals(new NbtTag.StringTag("é"), SnbtParser.parse("\"\\u00E9\""));
-        assertEquals(new NbtTag.StringTag("\0"), SnbtParser.parse("\"\\u0000\""));
-        assertEquals(new NbtTag.StringTag("😀"), SnbtParser.parse("\"\\ud83d\\ude00\""));
-        assertEquals(new NbtTag.StringTag("'"), SnbtParser.parse("'\\''"));
+        assertEquals(new StringTag("é"), SnbtParser.parse("\"\\u00e9\""));
+        assertEquals(new StringTag("é"), SnbtParser.parse("\"\\u00E9\""));
+        assertEquals(new StringTag("\0"), SnbtParser.parse("\"\\u0000\""));
+        assertEquals(new StringTag("😀"), SnbtParser.parse("\"\\ud83d\\ude00\""));
+        assertEquals(new StringTag("'"), SnbtParser.parse("'\\''"));
     }
 
     @Test
@@ -185,12 +186,12 @@ public class SnbtParserTest {
 
     @Test
     public void parsesCompoundKeysInOrder() {
-        NbtTag.CompoundTag compound = assertInstanceOf(NbtTag.CompoundTag.class, SnbtParser.parse(
+        CompoundTag compound = assertInstanceOf(CompoundTag.class, SnbtParser.parse(
             "{zebra: 1, apple: 2, \"with spaces\": 3, 'single': 4, \"\": 5, 1: 6, created-on: 7, a.b+c: 8}"));
 
         assertEquals(List.of("zebra", "apple", "with spaces", "single", "", "1", "created-on", "a.b+c"),
             List.copyOf(compound.entries().keySet()));
-        assertEquals(new NbtTag.IntTag(6), compound.entries().get("1"));
+        assertEquals(new IntTag(6), compound.entries().get("1"));
     }
 
     @Test
@@ -202,42 +203,42 @@ public class SnbtParserTest {
 
     @Test
     public void allowsWhitespaceBetweenTokens() {
-        assertEquals(new NbtTag.CompoundTag(Map.of()), SnbtParser.parse("{}"));
-        assertEquals(new NbtTag.CompoundTag(Map.of()), SnbtParser.parse(" { \n } "));
-        assertEquals(new NbtTag.CompoundTag(Map.of("a", new NbtTag.IntTag(1))),
+        assertEquals(new CompoundTag(Map.of()), SnbtParser.parse("{}"));
+        assertEquals(new CompoundTag(Map.of()), SnbtParser.parse(" { \n } "));
+        assertEquals(new CompoundTag(Map.of("a", new IntTag(1))),
             SnbtParser.parse("\n\t{\r\n  a \t:\n 1 \n}\n"));
-        assertEquals(new NbtTag.ListTag(NbtTagType.INT.getId(), List.of(new NbtTag.IntTag(1), new NbtTag.IntTag(2))),
+        assertEquals(new ListTag(NbtTagType.INT.getId(), List.of(new IntTag(1), new IntTag(2))),
             SnbtParser.parse("[ 1 ,\n 2 ]"));
         assertArrayEquals(new int[]{1, 2},
-            assertInstanceOf(NbtTag.IntArrayTag.class, SnbtParser.parse("[I; 1 ,\n 2 ]")).value());
+            assertInstanceOf(IntArrayTag.class, SnbtParser.parse("[I; 1 ,\n 2 ]")).value());
     }
 
     @Test
     public void parsesListsWithTheirElementType() {
-        assertEquals(new NbtTag.ListTag(NbtTagType.INT.getId(),
-            List.of(new NbtTag.IntTag(1), new NbtTag.IntTag(2), new NbtTag.IntTag(3))), SnbtParser.parse("[1, 2, 3]"));
-        assertEquals(new NbtTag.ListTag(NbtTagType.STRING.getId(),
-            List.of(new NbtTag.StringTag("a"), new NbtTag.StringTag("b"))), SnbtParser.parse("[\"a\", b]"));
-        assertEquals(new NbtTag.ListTag(NbtTagType.COMPOUND.getId(),
-            List.of(new NbtTag.CompoundTag(Map.of()),
-                new NbtTag.CompoundTag(Map.of("a", new NbtTag.ByteTag((byte) 1))))),
+        assertEquals(new ListTag(NbtTagType.INT.getId(),
+            List.of(new IntTag(1), new IntTag(2), new IntTag(3))), SnbtParser.parse("[1, 2, 3]"));
+        assertEquals(new ListTag(NbtTagType.STRING.getId(),
+            List.of(new StringTag("a"), new StringTag("b"))), SnbtParser.parse("[\"a\", b]"));
+        assertEquals(new ListTag(NbtTagType.COMPOUND.getId(),
+            List.of(new CompoundTag(Map.of()),
+                new CompoundTag(Map.of("a", new ByteTag((byte) 1))))),
             SnbtParser.parse("[{}, {a: true}]"));
     }
 
     @Test
     public void parsesEmptyListsAsListsOfEnd() {
-        assertEquals(new NbtTag.ListTag(NbtTagType.END.getId(), List.of()), SnbtParser.parse("[]"));
-        assertEquals(new NbtTag.ListTag(NbtTagType.END.getId(), List.of()), SnbtParser.parse("[ \n ]"));
+        assertEquals(new ListTag(NbtTagType.END.getId(), List.of()), SnbtParser.parse("[]"));
+        assertEquals(new ListTag(NbtTagType.END.getId(), List.of()), SnbtParser.parse("[ \n ]"));
     }
 
     @Test
     public void allowsNestedListsOfDifferentElementTypes() {
-        NbtTag.ListTag lists = assertInstanceOf(NbtTag.ListTag.class, SnbtParser.parse("[[1], [\"a\"], []]"));
+        ListTag lists = assertInstanceOf(ListTag.class, SnbtParser.parse("[[1], [\"a\"], []]"));
         assertEquals(NbtTagType.LIST.getId(), lists.tagId());
         assertEquals(List.of(
-            new NbtTag.ListTag(NbtTagType.INT.getId(), List.of(new NbtTag.IntTag(1))),
-            new NbtTag.ListTag(NbtTagType.STRING.getId(), List.of(new NbtTag.StringTag("a"))),
-            new NbtTag.ListTag(NbtTagType.END.getId(), List.of())), lists.entries());
+            new ListTag(NbtTagType.INT.getId(), List.of(new IntTag(1))),
+            new ListTag(NbtTagType.STRING.getId(), List.of(new StringTag("a"))),
+            new ListTag(NbtTagType.END.getId(), List.of())), lists.entries());
     }
 
     @Test
@@ -251,19 +252,19 @@ public class SnbtParserTest {
     @Test
     public void parsesArrays() {
         assertArrayEquals(new byte[]{1, -2, 1, 0},
-            assertInstanceOf(NbtTag.ByteArrayTag.class, SnbtParser.parse("[B; 1b, -2B, true, false]")).value());
+            assertInstanceOf(ByteArrayTag.class, SnbtParser.parse("[B; 1b, -2B, true, false]")).value());
         assertArrayEquals(new int[]{1, -2, Integer.MAX_VALUE},
-            assertInstanceOf(NbtTag.IntArrayTag.class, SnbtParser.parse("[I; 1, -2, 2147483647]")).value());
-        assertArrayEquals(new long[]{1, -2, Long.MIN_VALUE}, assertInstanceOf(NbtTag.LongArrayTag.class,
+            assertInstanceOf(IntArrayTag.class, SnbtParser.parse("[I; 1, -2, 2147483647]")).value());
+        assertArrayEquals(new long[]{1, -2, Long.MIN_VALUE}, assertInstanceOf(LongArrayTag.class,
             SnbtParser.parse("[L; 1L, -2l, -9223372036854775808L]")).value());
     }
 
     @Test
     public void parsesEmptyArrays() {
-        assertArrayEquals(new byte[0], assertInstanceOf(NbtTag.ByteArrayTag.class, SnbtParser.parse("[B;]")).value());
-        assertArrayEquals(new int[0], assertInstanceOf(NbtTag.IntArrayTag.class, SnbtParser.parse("[I; ]")).value());
+        assertArrayEquals(new byte[0], assertInstanceOf(ByteArrayTag.class, SnbtParser.parse("[B;]")).value());
+        assertArrayEquals(new int[0], assertInstanceOf(IntArrayTag.class, SnbtParser.parse("[I; ]")).value());
         assertArrayEquals(new long[0],
-            assertInstanceOf(NbtTag.LongArrayTag.class, SnbtParser.parse("[L;\n]")).value());
+            assertInstanceOf(LongArrayTag.class, SnbtParser.parse("[L;\n]")).value());
     }
 
     @Test
@@ -276,12 +277,12 @@ public class SnbtParserTest {
 
     @Test
     public void parsesAnyValueAsTheRoot() {
-        assertEquals(new NbtTag.IntTag(5), SnbtParser.parse("5"));
-        assertEquals(new NbtTag.StringTag("x"), SnbtParser.parse("\"x\""));
-        assertEquals(new NbtTag.StringTag("x"), SnbtParser.parse("x"));
-        assertEquals(new NbtTag.ListTag(NbtTagType.INT.getId(), List.of(new NbtTag.IntTag(1))),
+        assertEquals(new IntTag(5), SnbtParser.parse("5"));
+        assertEquals(new StringTag("x"), SnbtParser.parse("\"x\""));
+        assertEquals(new StringTag("x"), SnbtParser.parse("x"));
+        assertEquals(new ListTag(NbtTagType.INT.getId(), List.of(new IntTag(1))),
             SnbtParser.parse("[1]"));
-        assertInstanceOf(NbtTag.ByteArrayTag.class, SnbtParser.parse("[B;]"));
+        assertInstanceOf(ByteArrayTag.class, SnbtParser.parse("[B;]"));
     }
 
     @Test
@@ -337,11 +338,11 @@ public class SnbtParserTest {
         int maxDepth = Settings.NBT_MAX_DEPTH.getOrDefaultValue();
         NbtTag compound = SnbtParser.parse("{a:".repeat(maxDepth - 1) + "{}" + "}".repeat(maxDepth - 1));
         for (int depth = 1; depth < maxDepth; depth++) {
-            compound = assertInstanceOf(NbtTag.CompoundTag.class, compound).entries().get("a");
+            compound = assertInstanceOf(CompoundTag.class, compound).entries().get("a");
         }
 
-        assertEquals(new NbtTag.CompoundTag(Map.of()), compound);
-        assertInstanceOf(NbtTag.ListTag.class, SnbtParser.parse("[".repeat(maxDepth) + "]".repeat(maxDepth)));
+        assertEquals(new CompoundTag(Map.of()), compound);
+        assertInstanceOf(ListTag.class, SnbtParser.parse("[".repeat(maxDepth) + "]".repeat(maxDepth)));
     }
 
     @Test
@@ -368,13 +369,13 @@ public class SnbtParserTest {
     private static void assertSameTree(NbtTag expected, NbtTag actual, String path) {
         assertNotNull(actual, path);
         assertEquals(expected.getClass(), actual.getClass(), path);
-        if (expected instanceof NbtTag.CompoundTag expectedCompound) {
-            Map<String, NbtTag> actualEntries = ((NbtTag.CompoundTag) actual).entries();
+        if (expected instanceof CompoundTag expectedCompound) {
+            Map<String, NbtTag> actualEntries = ((CompoundTag) actual).entries();
             assertEquals(List.copyOf(expectedCompound.entries().keySet()), List.copyOf(actualEntries.keySet()), path);
             expectedCompound.entries()
                 .forEach((key, value) -> assertSameTree(value, actualEntries.get(key), path + "." + key));
-        } else if (expected instanceof NbtTag.ListTag expectedList) {
-            NbtTag.ListTag actualList = (NbtTag.ListTag) actual;
+        } else if (expected instanceof ListTag expectedList) {
+            ListTag actualList = (ListTag) actual;
             assertEquals(expectedList.entries().size(), actualList.entries().size(), path);
             if (!expectedList.entries().isEmpty()) {
                 assertEquals(expectedList.tagId(), actualList.tagId(), path);

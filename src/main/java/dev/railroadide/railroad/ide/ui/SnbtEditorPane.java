@@ -1,8 +1,9 @@
 package dev.railroadide.railroad.ide.ui;
 
 import dev.railroadide.railroad.ide.ui.codeeditor.TextEditorPane;
-import dev.railroadide.railroad.minecraft.nbt.NbtParseException;
-import dev.railroadide.railroad.minecraft.nbt.NbtTag;
+import dev.railroadide.railroad.minecraft.nbt.tag.impl.CompoundTag;
+import dev.railroadide.railroad.minecraft.nbt.io.exception.NbtParseException;
+import dev.railroadide.railroad.minecraft.nbt.tag.NbtTag;
 import dev.railroadide.railroad.minecraft.nbt.snbt.SnbtParser;
 import dev.railroadide.railroad.plugin.spi.dto.Project;
 import dev.railroadide.railroad.ui.RRToggleButton;
@@ -197,7 +198,7 @@ public class SnbtEditorPane extends BorderPane {
             return viewer::contentEmpty;
 
         try {
-            NbtTag root = new NbtTag.CompoundTag(Map.of("", SnbtParser.parse(text)));
+            NbtTag root = new CompoundTag(Map.of("", SnbtParser.parse(text)));
             return () -> viewer.contentParsed(root);
         } catch (NbtParseException exception) {
             return () -> viewer.contentInvalid(exception);

@@ -65,3 +65,21 @@
     -fx-text-fill: -color-fg-muted;
     -fx-font-size: 1.1em;
 }
+
+.nbt-viewer .nbt-row .nbt-editor {
+    -fx-pref-width: 24em;
+    -fx-padding: 1px 5px;
+    -fx-background-color: -color-bg-inset;
+    -fx-background-radius: 3px;
+    -fx-border-color: -color-accent-emphasis;
+    -fx-border-radius: 3px;
+    -fx-text-fill: -color-fg-default;
+}
+
+.nbt-viewer .nbt-row .nbt-editor:invalid {
+    -fx-border-color: -color-danger-emphasis;
+}
+
+.nbt-viewer .nbt-row .nbt-edit-error {
+    -fx-text-fill: -color-danger-fg;
+}

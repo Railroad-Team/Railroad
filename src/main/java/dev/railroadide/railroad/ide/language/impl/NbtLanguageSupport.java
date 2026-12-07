@@ -13,7 +13,7 @@ import java.nio.file.Path;
 import java.util.Locale;
 
 /**
- * Opens binary NBT documents in the tree viewer, including gzip- and zlib-compressed files.
+ * Opens binary NBT documents in the tree editor, including gzip- and zlib-compressed files.
  */
 public class NbtLanguageSupport extends BaseBinaryLanguageSupport {
     /**
@@ -54,7 +54,7 @@ public class NbtLanguageSupport extends BaseBinaryLanguageSupport {
     public EditorOpenView open(Project project, DocumentId documentId, Path file) {
         var pane = new NbtViewerPane();
         var host = new NbtContentHost(documentId, file, languageId(), pane);
-        pane.setReloadAction(() -> host.backing().resolveExternalChange(true));
+        pane.setHost(host);
         host.load();
         host.backing().startWatching();
         return EditorOpenView.ofFileEditor(pane, host.backing(), languageId());

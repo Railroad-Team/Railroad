@@ -82,6 +82,7 @@ public final class EditorFileBacking<C, S extends DocumentSnapshot> implements F
     private volatile boolean closed;
     private boolean retainDraftOnClose;
     private boolean applyingExternalContent;
+    private volatile boolean contentChanging;
     private WatchService watchService;
     private ScheduledFuture<?> pendingSaveTask;
     private C pendingExternalContent;
@@ -127,6 +128,12 @@ public final class EditorFileBacking<C, S extends DocumentSnapshot> implements F
          * @param content replacement content
          */
         void replaceContent(C content);
+
+        /**
+         * Called before an explicit save, so the host can apply input that is still being entered.
+         */
+        default void beforeSave() {
+        }
 
         /**
          * Compares two contents exactly.
@@ -359,6 +366,7 @@ public final class EditorFileBacking<C, S extends DocumentSnapshot> implements F
      * @return latest captured snapshot
      */
     public S pendingSnapshot() {
+        finishContentChange();
         return pendingSnapshot.get();
     }
 
@@ -367,14 +375,9 @@ public final class EditorFileBacking<C, S extends DocumentSnapshot> implements F
      * content dirty. Changes made while the backing replaces content only advance the version.
      */
     public void contentChanged() {
-        discardChangesOnClose = false;
+        contentChanging = false;
+        advanceEditVersion();
         DocumentStore store = documentStore;
-        if (store != null) {
-            store.latestVersion(documentId).ifPresent(version -> editVersion.accumulateAndGet(version.value(),
-                Math::max));
-        }
-
-        editVersion.incrementAndGet();
         S snapshot = captureSnapshot();
         pendingSnapshot.set(snapshot);
         if (!applyingExternalContent) {
@@ -384,6 +387,39 @@ public final class EditorFileBacking<C, S extends DocumentSnapshot> implements F
 
             setSaveState(EditorSaveState.DIRTY);
         }
+    }
+
+    /**
+     * Records a change whose content the host is still preparing, marking the content dirty immediately. The host calls
+     * {@link #finishContentChange()} once the content is ready. If the backing needs it earlier, {@link Host#content()}
+     * must wait for it.
+     */
+    public void contentChanging() {
+        advanceEditVersion();
+        contentChanging = true;
+        setSaveState(EditorSaveState.DIRTY);
+    }
+
+    /**
+     * Completes a change announced by {@link #contentChanging()} as described by {@link #contentChanged()}. Does
+     * nothing
+     * if it was already completed.
+     */
+    public void finishContentChange() {
+        if (contentChanging) {
+            contentChanged();
+        }
+    }
+
+    private void advanceEditVersion() {
+        discardChangesOnClose = false;
+        DocumentStore store = documentStore;
+        if (store != null) {
+            store.latestVersion(documentId).ifPresent(version -> editVersion.accumulateAndGet(version.value(),
+                Math::max));
+        }
+
+        editVersion.incrementAndGet();
     }
 
     /**
@@ -462,6 +498,7 @@ public final class EditorFileBacking<C, S extends DocumentSnapshot> implements F
             if (closed)
                 return;
 
+            finishContentChange();
             cancelPendingSave();
             if (!discardChangesOnClose && !retainDraftOnClose) {
                 if (!persistSnapshot(pendingSnapshot.get()))
@@ -621,6 +658,8 @@ public final class EditorFileBacking<C, S extends DocumentSnapshot> implements F
             if (closed)
                 return saveState() == EditorSaveState.CLEAN;
 
+            host.beforeSave();
+            finishContentChange();
             cancelPendingSave();
             S snapshot = captureSnapshot();
             pendingSnapshot.set(snapshot);
@@ -668,6 +707,8 @@ public final class EditorFileBacking<C, S extends DocumentSnapshot> implements F
             if (normalizedPath.equals(filePath.toAbsolutePath().normalize()))
                 return saveNow();
 
+            host.beforeSave();
+            finishContentChange();
             cancelPendingSave();
             C content = host.content();
             long previousEditVersion = editVersion.get();
@@ -745,6 +786,7 @@ public final class EditorFileBacking<C, S extends DocumentSnapshot> implements F
     @Override
     public void discardChangesOnClose() {
         synchronized (lock) {
+            finishContentChange();
             discardChangesOnClose = true;
             cancelPendingSave();
         }
@@ -789,6 +831,7 @@ public final class EditorFileBacking<C, S extends DocumentSnapshot> implements F
             if (closed)
                 return;
 
+            finishContentChange();
             cancelPendingSave();
             filePath = normalizedPath;
             if (documentStore != null) {
@@ -835,6 +878,7 @@ public final class EditorFileBacking<C, S extends DocumentSnapshot> implements F
             if (closed)
                 return;
 
+            finishContentChange();
             backingFileMissing = true;
             pendingExternalContent = null;
             closeExternalChange();
@@ -958,6 +1002,7 @@ public final class EditorFileBacking<C, S extends DocumentSnapshot> implements F
             if (closed || !filePath.equals(changedPath) || pendingExternalContent == null)
                 return;
 
+            finishContentChange();
             C disk = pendingExternalContent;
             boolean matchesEditor = host.same(disk, host.content());
             if (matchesEditor || (!hasUnsavedChanges() && displayedExternalContent == null)) {
@@ -1031,6 +1076,7 @@ public final class EditorFileBacking<C, S extends DocumentSnapshot> implements F
             if (closed || pendingExternalContent == null)
                 return;
 
+            finishContentChange();
             try {
                 C disk = host.read(filePath);
                 backingReadFailed = false;

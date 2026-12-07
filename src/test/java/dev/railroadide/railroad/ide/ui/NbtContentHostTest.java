@@ -1,14 +1,18 @@
 package dev.railroadide.railroad.ide.ui;
 
+import dev.railroadide.railroad.minecraft.nbt.NbtEditException;
+import dev.railroadide.railroad.minecraft.nbt.io.NbtCompression;
 import dev.railroadide.railroad.ide.sst.document.api.BinaryDocumentSnapshot;
 import dev.railroadide.railroad.ide.sst.document.api.DefaultDocumentStore;
 import dev.railroadide.railroad.ide.sst.document.api.DocumentId;
+import dev.railroadide.railroad.ide.sst.document.api.DocumentSnapshot;
 import dev.railroadide.railroad.ide.sst.document.api.WorkspaceConfigurationSnapshot;
 import dev.railroadide.railroad.ide.ui.editor.EditorFileBacking;
 import dev.railroadide.railroad.ide.ui.editor.EditorSaveState;
-import dev.railroadide.railroad.minecraft.nbt.NbtParseException;
+import dev.railroadide.railroad.minecraft.nbt.tag.impl.CompoundTag;
+import dev.railroadide.railroad.minecraft.nbt.io.exception.NbtParseException;
 import dev.railroadide.railroad.minecraft.nbt.NbtParser;
-import dev.railroadide.railroad.minecraft.nbt.NbtTag;
+import dev.railroadide.railroad.minecraft.nbt.tag.NbtTag;
 import javafx.application.Platform;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -29,6 +33,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import java.util.zip.Deflater;
 import java.util.zip.DeflaterOutputStream;
 import java.util.zip.GZIPOutputStream;
@@ -58,8 +64,8 @@ public class NbtContentHostTest {
         NbtContentHost host = onFxThread(() -> open(file, listener));
         try {
             listener.awaitEvents("parsed");
-            NbtTag.CompoundTag root = assertInstanceOf(NbtTag.CompoundTag.class, listener.root);
-            NbtTag.CompoundTag level = assertInstanceOf(NbtTag.CompoundTag.class, root.entries().get("Level"));
+            CompoundTag root = assertInstanceOf(CompoundTag.class, listener.root);
+            CompoundTag level = assertInstanceOf(CompoundTag.class, root.entries().get("Level"));
             assertEquals(32, level.entries().size());
             assertArrayEquals(Files.readAllBytes(file), host.content());
             assertEquals(EditorSaveState.CLEAN, host.backing().saveState());
@@ -196,6 +202,137 @@ public class NbtContentHostTest {
         }
     }
 
+    @Test
+    public void savesEditsWithTheCompressionOfTheFile() throws Exception {
+        byte[] plain = fixture("all_tags.uncompressed.nbt");
+        for (NbtCompression compression : NbtCompression.values()) {
+            Path file = Files.write(tempDirectory.resolve("level.dat"), compression.compress(plain));
+            var listener = new RecordingListener();
+            NbtContentHost host = onFxThread(() -> open(file, listener));
+            try {
+                listener.awaitEvents("parsed");
+                CompoundTag edited = ((CompoundTag) listener.root).rename(0, "Edited");
+                onFxThread(() -> {
+                    host.edit(edited);
+                    assertEquals(EditorSaveState.DIRTY, host.backing().saveState());
+                    assertTrue(host.backing().saveNow());
+                    assertEquals(EditorSaveState.CLEAN, host.backing().saveState());
+                    return null;
+                });
+
+                byte[] saved = Files.readAllBytes(file);
+                assertEquals(compression, NbtCompression.detect(saved));
+                assertEquals(edited.toString(), NbtParser.parse(saved).toString());
+                assertEquals(List.of("parsed"), listener.events);
+            } finally {
+                close(host);
+            }
+        }
+    }
+
+    @Test
+    public void refusesEditsThatRaceAReload() throws Exception {
+        byte[] plain = fixture("all_tags.uncompressed.nbt");
+        Path file = Files.write(tempDirectory.resolve("level.dat"), plain);
+        var listener = new RecordingListener();
+        NbtContentHost host = onFxThread(() -> open(file, listener));
+        try {
+            listener.awaitEvents("parsed");
+            onFxThread(() -> {
+                CompoundTag root = (CompoundTag) listener.root;
+                byte[] reloaded = plain.clone();
+                host.replaceContent(reloaded);
+                assertThrows(NbtEditException.class, () -> host.edit(root));
+                assertSame(reloaded, host.content());
+                return null;
+            });
+        } finally {
+            close(host);
+        }
+    }
+
+    @Test
+    public void publishesOnlyTheLatestEditOnceItIsEncoded() throws Exception {
+        Path file = Files.write(tempDirectory.resolve("level.dat"), fixture("all_tags.uncompressed.nbt"));
+        var listener = new RecordingListener();
+        NbtContentHost host = onFxThread(() -> open(file, listener));
+        try {
+            listener.awaitEvents("parsed");
+            CompoundTag root = (CompoundTag) listener.root;
+            onFxThread(() -> {
+                for (int edit = 0; edit <= 20; edit++) {
+                    host.edit(root.rename(0, "Edit" + edit));
+                }
+
+                assertEquals(EditorSaveState.DIRTY, host.backing().saveState());
+                assertNull(overlay(host));
+                return null;
+            });
+
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (onFxThread(() -> overlay(host)) == null && System.nanoTime() < deadline) {
+                Thread.sleep(5);
+            }
+
+            BinaryDocumentSnapshot overlay = assertInstanceOf(BinaryDocumentSnapshot.class,
+                onFxThread(() -> overlay(host)));
+            assertEquals(root.rename(0, "Edit20").toString(), NbtParser.parse(overlay.copyBytes()).toString());
+            assertEquals(List.of("parsed"), listener.events);
+        } finally {
+            close(host);
+        }
+    }
+
+    @Test
+    public void keepsAnEditThatIsStillBeingEncodedWhenClosing() throws Exception {
+        for (boolean retain : new boolean[]{true, false}) {
+            byte[] original = fixture("all_tags.uncompressed.nbt");
+            Path file = Files.write(tempDirectory.resolve("level.dat"), original);
+            var listener = new RecordingListener();
+            NbtContentHost host = onFxThread(() -> open(file, listener));
+            listener.awaitEvents("parsed");
+            CompoundTag edited = ((CompoundTag) listener.root).rename(0, "Edited");
+            byte[] kept = onFxThread(() -> {
+                host.edit(edited);
+                if (retain) {
+                    host.backing().closeRetainingDraft();
+                    return assertInstanceOf(BinaryDocumentSnapshot.class, overlay(host)).copyBytes();
+                }
+
+                host.backing().close();
+                return Files.readAllBytes(file);
+            });
+
+            assertEquals(edited.toString(), NbtParser.parse(kept).toString());
+            if (retain) {
+                assertArrayEquals(original, Files.readAllBytes(file));
+            }
+        }
+    }
+
+    @Test
+    public void replacesTheFileWithoutLeavingTemporaryFiles() throws Exception {
+        Path file = Files.write(tempDirectory.resolve("level.dat"), fixture("all_tags.nbt"));
+        var host = new NbtContentHost(DocumentId.create(), file, "nbt", new RecordingListener());
+        Path hardLink = Files.createLink(tempDirectory.resolve("previous.dat"), file);
+        byte[] content = fixture("all_tags.uncompressed.nbt");
+        host.write(file, content);
+        assertArrayEquals(content, Files.readAllBytes(file));
+        assertArrayEquals(fixture("all_tags.nbt"), Files.readAllBytes(hardLink));
+
+        Path directory = Files.createDirectories(tempDirectory.resolve("directory.dat/child"));
+        assertThrows(IOException.class, () -> host.write(directory.getParent(), content));
+        assertTrue(Files.exists(directory));
+        try (Stream<Path> files = Files.list(tempDirectory)) {
+            assertEquals(Set.of("level.dat", "previous.dat", "directory.dat"),
+                files.map(path -> path.getFileName().toString()).collect(Collectors.toSet()));
+        }
+    }
+
+    private static DocumentSnapshot overlay(NbtContentHost host) {
+        return host.backing().documentStore().state(host.backing().getDocumentId()).orElseThrow().overlay();
+    }
+
     private static NbtContentHost open(Path file, RecordingListener listener) {
         var store = new DefaultDocumentStore("nbt-host", new WorkspaceConfigurationSnapshot(0, Set.of()));
         var host = new NbtContentHost(DocumentId.create(), file, "nbt", listener);
@@ -227,7 +364,7 @@ public class NbtContentHostTest {
         try {
             listener.awaitEvents("parsed");
             assertEquals(NbtParser.parse(fixture("all_tags.uncompressed.nbt")).toString(), listener.root.toString());
-            assertArrayEquals(data, host.content());
+            assertArrayEquals(fixture("all_tags.uncompressed.nbt"), host.content());
         } finally {
             close(host);
         }

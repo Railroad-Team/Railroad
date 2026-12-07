@@ -1,6 +1,11 @@
 package dev.railroadide.railroad.minecraft.nbt.snbt;
 
-import dev.railroadide.railroad.minecraft.nbt.*;
+import dev.railroadide.railroad.minecraft.nbt.io.exception.NbtParseException;
+import dev.railroadide.railroad.minecraft.nbt.tag.NbtTag;
+import dev.railroadide.railroad.minecraft.nbt.tag.impl.*;
+import dev.railroadide.railroad.minecraft.nbt.tag.type.NbtTagType;
+import dev.railroadide.railroad.minecraft.nbt.tag.type.NbtTagTypeDefinition;
+import dev.railroadide.railroad.minecraft.nbt.tag.type.NbtTagTypeRegistry;
 import dev.railroadide.railroad.settings.Settings;
 
 import java.util.ArrayList;
@@ -71,18 +76,18 @@ public final class SnbtParser {
         return switch (peek()) {
             case '{' -> readCompound();
             case '[' -> readListOrArray();
-            case '"', '\'' -> new NbtTag.StringTag(readQuotedString());
+            case '"', '\'' -> new StringTag(readQuotedString());
             default -> readPrimitive();
         };
     }
 
-    private NbtTag.CompoundTag readCompound() {
+    private CompoundTag readCompound() {
         enterNested();
         try {
             position++; // Skip '{'
             Map<String, NbtTag> entries = new LinkedHashMap<>();
             if (tryConsume('}'))
-                return new NbtTag.CompoundTag(entries);
+                return new CompoundTag(entries);
 
             do {
                 skipWhitespace();
@@ -96,7 +101,7 @@ public final class SnbtParser {
             } while (tryConsume(','));
 
             expect('}');
-            return new NbtTag.CompoundTag(entries);
+            return new CompoundTag(entries);
         } finally {
             exitNested();
         }
@@ -119,26 +124,26 @@ public final class SnbtParser {
         char type = typed ? text.charAt(position + 1) : '\0';
         return switch (type) {
             case 'B' -> readByteArray();
-            case 'I' -> new NbtTag.IntArrayTag(readArrayElements(NbtTag.IntTag.class, "an integer such as 1")
+            case 'I' -> new IntArrayTag(readArrayElements(IntTag.class, "an integer such as 1")
                 .stream()
-                .mapToInt(NbtTag.IntTag::value)
+                .mapToInt(IntTag::value)
                 .toArray());
-            case 'L' -> new NbtTag.LongArrayTag(readArrayElements(NbtTag.LongTag.class, "a long such as 1L")
+            case 'L' -> new LongArrayTag(readArrayElements(LongTag.class, "a long such as 1L")
                 .stream()
-                .mapToLong(NbtTag.LongTag::value)
+                .mapToLong(LongTag::value)
                 .toArray());
             default -> readList();
         };
     }
 
-    private NbtTag.ByteArrayTag readByteArray() {
-        List<NbtTag.ByteTag> elements = readArrayElements(NbtTag.ByteTag.class, "a byte such as 1b");
+    private ByteArrayTag readByteArray() {
+        List<ByteTag> elements = readArrayElements(ByteTag.class, "a byte such as 1b");
         byte[] values = new byte[elements.size()];
         for (int index = 0; index < values.length; index++) {
             values[index] = elements.get(index).value();
         }
 
-        return new NbtTag.ByteArrayTag(values);
+        return new ByteArrayTag(values);
     }
 
     private <T extends NbtTag> List<T> readArrayElements(Class<T> type, String description) {
@@ -161,13 +166,13 @@ public final class SnbtParser {
         return elements;
     }
 
-    private NbtTag.ListTag readList() {
+    private ListTag readList() {
         enterNested();
         try {
             position++; // Skip '['
             List<NbtTag> entries = new ArrayList<>();
             if (tryConsume(']'))
-                return new NbtTag.ListTag(NbtTagType.END.getId(), entries);
+                return new ListTag(NbtTagType.END.getId(), entries);
 
             byte elementType = NbtTagType.END.getId();
             do {
@@ -184,7 +189,7 @@ public final class SnbtParser {
             } while (tryConsume(','));
 
             expect(']');
-            return new NbtTag.ListTag(elementType, entries);
+            return new ListTag(elementType, entries);
         } finally {
             exitNested();
         }
@@ -252,41 +257,41 @@ public final class SnbtParser {
             return number;
 
         if (token.equalsIgnoreCase("true"))
-            return new NbtTag.ByteTag((byte) 1);
+            return new ByteTag((byte) 1);
 
         if (token.equalsIgnoreCase("false"))
-            return new NbtTag.ByteTag((byte) 0);
+            return new ByteTag((byte) 0);
 
-        return new NbtTag.StringTag(token);
+        return new StringTag(token);
     }
 
     private NbtTag readNumber(String token, int start) {
         if (NON_FINITE.matcher(token).matches()) {
             String value = token.substring(0, token.length() - 1);
             return Character.toLowerCase(token.charAt(token.length() - 1)) == 'f'
-                ? new NbtTag.FloatTag(Float.parseFloat(value))
-                : new NbtTag.DoubleTag(Double.parseDouble(value));
+                ? new FloatTag(Float.parseFloat(value))
+                : new DoubleTag(Double.parseDouble(value));
         }
 
         try {
             if (BYTE.matcher(token).matches())
-                return new NbtTag.ByteTag(Byte.parseByte(token.substring(0, token.length() - 1)));
+                return new ByteTag(Byte.parseByte(token.substring(0, token.length() - 1)));
 
             if (SHORT.matcher(token).matches())
-                return new NbtTag.ShortTag(Short.parseShort(token.substring(0, token.length() - 1)));
+                return new ShortTag(Short.parseShort(token.substring(0, token.length() - 1)));
 
             if (INT.matcher(token).matches())
-                return new NbtTag.IntTag(Integer.parseInt(token));
+                return new IntTag(Integer.parseInt(token));
 
             if (LONG.matcher(token).matches())
-                return new NbtTag.LongTag(Long.parseLong(token.substring(0, token.length() - 1)));
+                return new LongTag(Long.parseLong(token.substring(0, token.length() - 1)));
 
             if (FLOAT.matcher(token).matches()) {
                 float value = Float.parseFloat(token);
                 if (Float.isInfinite(value))
                     throw error("Float value is out of range: " + token, start);
 
-                return new NbtTag.FloatTag(value);
+                return new FloatTag(value);
             }
 
             if (DOUBLE.matcher(token).matches() || DOUBLE_WITHOUT_SUFFIX.matcher(token).matches()) {
@@ -294,7 +299,7 @@ public final class SnbtParser {
                 if (Double.isInfinite(value))
                     throw error("Double value is out of range: " + token, start);
 
-                return new NbtTag.DoubleTag(value);
+                return new DoubleTag(value);
             }
         } catch (NumberFormatException _) {
             throw error("Invalid number format: " + token, start);

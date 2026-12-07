@@ -1,4 +1,4 @@
-package dev.railroadide.railroad.minecraft.nbt;
+package dev.railroadide.railroad.minecraft.nbt.tag;
 
 import dev.railroadide.railroad.AppResources;
 import javafx.scene.image.Image;

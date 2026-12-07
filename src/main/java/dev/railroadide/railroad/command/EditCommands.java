@@ -151,7 +151,14 @@ public final class EditCommands {
             return action.equals("paste") && TerminalFactory.canPasteClipboard(terminal);
 
         if (target instanceof NbtViewerPane viewer)
-            return action.equals("copy") && viewer.canCopySelected();
+            return switch (action) {
+                case "undo" -> viewer.canUndo();
+                case "redo" -> viewer.canRedo();
+                case "cut" -> viewer.canCutSelected();
+                case "copy" -> viewer.canCopySelected();
+                case "paste" -> viewer.canPaste();
+                default -> false;
+            };
 
         if (target instanceof ProjectExplorerPane pane) {
             if (action.equals("undo") || action.equals("redo"))
@@ -197,7 +204,13 @@ public final class EditCommands {
         if (target instanceof Terminal terminal) {
             TerminalFactory.pasteClipboard(terminal);
         } else if (target instanceof NbtViewerPane viewer) {
-            viewer.copySelected(false);
+            switch (action) {
+                case "undo" -> viewer.undo();
+                case "redo" -> viewer.redo();
+                case "cut" -> viewer.cutSelected();
+                case "copy" -> viewer.copySelected(false);
+                case "paste" -> viewer.paste();
+            }
         } else if (target instanceof ProjectExplorerPane pane) {
             if (action.equals("undo") || action.equals("redo")) {
                 pane.stepWorkspaceHistory(action.equals("redo"));

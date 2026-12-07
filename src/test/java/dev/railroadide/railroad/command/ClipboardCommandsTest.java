@@ -4,7 +4,8 @@ import com.kodedu.terminalfx.Terminal;
 import com.kodedu.terminalfx.config.TerminalConfig;
 import dev.railroadide.railroad.ide.ui.NbtViewerPane;
 import dev.railroadide.railroad.ide.ui.codeeditor.CodeEditorRequestTestSupport;
-import dev.railroadide.railroad.minecraft.nbt.NbtTag;
+import dev.railroadide.railroad.minecraft.nbt.tag.impl.CompoundTag;
+import dev.railroadide.railroad.minecraft.nbt.tag.impl.StringTag;
 import dev.railroadide.railroad.settings.keybinds.KeybindContexts;
 import dev.railroadide.railroad.settings.keybinds.KeybindHandler;
 import dev.railroadide.railroad.settings.keybinds.Keybinds;
@@ -112,7 +113,7 @@ public class ClipboardCommandsTest {
         CodeEditorRequestTestSupport.onFx(() -> {
             withClipboard(() -> {
                 var viewer = new NbtViewerPane();
-                viewer.contentParsed(new NbtTag.CompoundTag(Map.of("", new NbtTag.StringTag("value"))));
+                viewer.contentParsed(new CompoundTag(Map.of("", new StringTag("value"))));
                 Scene scene = createShortcutScene(new CodeArea("editor content"), viewer);
                 viewer.treeView().requestFocus();
                 assertSame(viewer.treeView(), scene.getFocusOwner());
@@ -126,6 +127,8 @@ public class ClipboardCommandsTest {
                 assertEquals("\"value\"", Clipboard.getSystemClipboard().getString());
                 assertFalse(EditCommands.CUT.canExecute(context));
                 assertFalse(EditCommands.PASTE.canExecute(context));
+                assertFalse(EditCommands.UNDO.canExecute(context));
+                assertFalse(EditCommands.REDO.canExecute(context));
             });
 
             return null;

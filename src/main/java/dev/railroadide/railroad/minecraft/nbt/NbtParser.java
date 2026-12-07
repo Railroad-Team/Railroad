@@ -1,12 +1,18 @@
 package dev.railroadide.railroad.minecraft.nbt;
 
-import dev.railroadide.railroad.utility.FileUtils;
+import dev.railroadide.railroad.minecraft.nbt.io.DataInputStreamNbtReader;
+import dev.railroadide.railroad.minecraft.nbt.io.NbtCompression;
+import dev.railroadide.railroad.minecraft.nbt.io.exception.NbtParseException;
+import dev.railroadide.railroad.minecraft.nbt.tag.NbtTag;
+import dev.railroadide.railroad.minecraft.nbt.tag.impl.CompoundTag;
+import dev.railroadide.railroad.minecraft.nbt.tag.type.NbtTagType;
+import dev.railroadide.railroad.minecraft.nbt.tag.type.NbtTagTypeDefinition;
+import dev.railroadide.railroad.minecraft.nbt.tag.type.NbtTagTypeRegistry;
 
 import java.io.ByteArrayInputStream;
 import java.io.DataInputStream;
+import java.io.IOException;
 import java.util.Map;
-import java.util.zip.GZIPInputStream;
-import java.util.zip.InflaterInputStream;
 
 /**
  * Parses named binary NBT root compounds from uncompressed, gzip, or zlib data.
@@ -23,22 +29,11 @@ public final class NbtParser {
      * @throws NbtParseException if decompression fails or the named root compound cannot be decoded
      */
     public static NbtTag parse(byte[] data) throws NbtParseException {
-        if (FileUtils.isGzipData(data)) {
-            try {
-                try (var stream = new GZIPInputStream(new ByteArrayInputStream(data))) {
-                    data = stream.readAllBytes();
-                }
-            } catch (Exception exception) {
-                throw new NbtParseException("Failed to decompress GZIP content", exception);
-            }
-        } else if (FileUtils.isZlibData(data)) {
-            try {
-                try (var stream = new InflaterInputStream(new ByteArrayInputStream(data))) {
-                    data = stream.readAllBytes();
-                }
-            } catch (Exception exception) {
-                throw new NbtParseException("Failed to decompress ZLIB content", exception);
-            }
+        NbtCompression compression = NbtCompression.detect(data);
+        try {
+            data = compression.decompress(data);
+        } catch (IOException exception) {
+            throw new NbtParseException("Failed to decompress " + compression + " content", exception);
         }
 
         try (var input = new DataInputStream(new ByteArrayInputStream(data))) {
@@ -47,13 +42,13 @@ public final class NbtParser {
             if (rootType != NbtTagType.COMPOUND.getId())
                 throw new NbtParseException("Root tag must be a compound tag, but found: " + rootType);
 
-            NbtTagTypeDefinition<NbtTag.CompoundTag> compoundDefinition = NbtTagTypeRegistry
-                .findByClass(NbtTag.CompoundTag.class);
+            NbtTagTypeDefinition<CompoundTag> compoundDefinition = NbtTagTypeRegistry
+                .findByClass(CompoundTag.class);
             if (compoundDefinition == null)
                 throw new NbtParseException("Compound tag type definition not found");
 
             String rootName = reader.readString();
-            return new NbtTag.CompoundTag(
+            return new CompoundTag(
                 Map.of(rootName, compoundDefinition.readerFunction().apply(reader)));
         } catch (Exception exception) {
             throw new NbtParseException("Failed to parse NBT data", exception);

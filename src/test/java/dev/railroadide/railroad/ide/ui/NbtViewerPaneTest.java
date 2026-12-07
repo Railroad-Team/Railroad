@@ -1,5 +1,14 @@
 package dev.railroadide.railroad.ide.ui;
 
+import dev.railroadide.railroad.ide.WorkspaceModes;
+import dev.railroadide.railroad.minecraft.nbt.NbtParser;
+import javafx.event.Event;
+import javafx.scene.Node;
+import javafx.scene.control.Button;
+import javafx.scene.control.Menu;
+import javafx.scene.control.TextField;
+import javafx.stage.Stage;
+import javafx.stage.Window;
 import dev.railroadide.railroad.ide.language.EditorOpenView;
 import dev.railroadide.railroad.ide.language.impl.NbtLanguageSupport;
 import dev.railroadide.railroad.ide.sst.document.api.DocumentId;
@@ -7,10 +16,12 @@ import dev.railroadide.railroad.ide.ui.editor.EditorFileBacking;
 import dev.railroadide.railroad.ide.ui.editor.FileBackedEditor;
 import dev.railroadide.railroad.localization.L18n;
 import dev.railroadide.railroad.localization.Languages;
-import dev.railroadide.railroad.minecraft.nbt.NbtTag;
-import dev.railroadide.railroad.minecraft.nbt.NbtTagType;
-import dev.railroadide.railroad.minecraft.nbt.NbtTagTypeDefinition;
 import dev.railroadide.railroad.minecraft.nbt.snbt.SnbtParser;
+import dev.railroadide.railroad.minecraft.nbt.tag.NbtTag;
+import dev.railroadide.railroad.minecraft.nbt.tag.impl.*;
+import dev.railroadide.railroad.minecraft.nbt.tag.type.NbtTagType;
+import dev.railroadide.railroad.minecraft.nbt.tag.type.NbtTagTypeDefinition;
+import dev.railroadide.railroad.theme.ThemeManager;
 import javafx.application.Platform;
 import javafx.scene.Scene;
 import javafx.scene.control.ContextMenu;
@@ -33,6 +44,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.InputStream;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -288,7 +300,7 @@ public class NbtViewerPaneTest {
                     .map(child -> child.getValue().label())
                     .toList();
                 for (boolean prettyPrint : new boolean[]{false, true}) {
-                    NbtTag.CompoundTag copied = assertInstanceOf(NbtTag.CompoundTag.class,
+                    CompoundTag copied = assertInstanceOf(CompoundTag.class,
                         SnbtParser.parse(copied(() -> pane.copySelected(prettyPrint))));
                     assertEquals(labels, List.copyOf(copied.entries().keySet()));
                 }
@@ -310,10 +322,9 @@ public class NbtViewerPaneTest {
                 TreeView<NbtViewerPane.NbtNode> tree = pane.treeView();
                 tree.getSelectionModel().select(child(tree.getRoot(), "intArray"));
                 ContextMenu menu = tree.getContextMenu();
-                assertEquals(2, menu.getItems().size());
-                assertEquals("[I;0,1,-1,2147483647,-2147483648]", copied(() -> menu.getItems().get(0).fire()));
+                assertEquals("[I;0,1,-1,2147483647,-2147483648]", copied(() -> menu.getItems().get(1).fire()));
                 assertEquals("[I; 0, 1, -1, 2147483647, -2147483648]",
-                    copied(() -> menu.getItems().get(1).fire()));
+                    copied(() -> menu.getItems().get(2).fire()));
 
                 boolean mac = System.getProperty("os.name").startsWith("Mac");
                 assertEquals("[I;0,1,-1,2147483647,-2147483648]", copied(() -> tree.fireEvent(
@@ -340,11 +351,11 @@ public class NbtViewerPaneTest {
 
                 ContextMenu menu = tree.getContextMenu();
                 menu.getOnShowing().handle(new WindowEvent(menu, WindowEvent.WINDOW_SHOWING));
-                assertTrue(menu.getItems().stream().allMatch(MenuItem::isDisable));
+                assertTrue(menu.getItems().stream().skip(1).limit(2).allMatch(MenuItem::isDisable));
 
                 tree.getSelectionModel().select(array);
                 menu.getOnShowing().handle(new WindowEvent(menu, WindowEvent.WINDOW_SHOWING));
-                assertTrue(menu.getItems().stream().noneMatch(MenuItem::isDisable));
+                assertTrue(menu.getItems().stream().skip(1).limit(2).noneMatch(MenuItem::isDisable));
                 return null;
             });
         } finally {
@@ -355,46 +366,374 @@ public class NbtViewerPaneTest {
     @Test
     public void sharesOneIconImagePerTagType() throws Exception {
         onFxThread(() -> {
-            assertSame(new NbtTag.ByteTag((byte) 1).icon(), new NbtTag.ByteTag((byte) 2).icon());
-            assertSame(new NbtTag.IntArrayTag(new int[0]).icon(), new NbtTag.LongArrayTag(new long[0]).icon());
-            assertNotSame(new NbtTag.ByteTag((byte) 1).icon(), new NbtTag.ShortTag((short) 1).icon());
+            assertSame(new ByteTag((byte) 1).icon(), new ByteTag((byte) 2).icon());
+            assertSame(new IntArrayTag(new int[0]).icon(), new LongArrayTag(new long[0]).icon());
+            assertNotSame(new ByteTag((byte) 1).icon(), new ShortTag((short) 1).icon());
             return null;
         });
     }
 
     @Test
     public void describesListsByTheirSizeAndElementType() throws Exception {
-        L18n.loadLanguage(Languages.EN_US);
         onFxThread(() -> {
-            assertEquals("1 × Compound", listText(NbtTagType.COMPOUND, new NbtTag.CompoundTag(Map.of())));
-            assertEquals("2 × Int Array", listText(NbtTagType.INT_ARRAY, new NbtTag.IntArrayTag(new int[0]),
-                new NbtTag.IntArrayTag(new int[0])));
+            L18n.loadLanguage(Languages.EN_US);
+            assertEquals("1 × Compound", listText(NbtTagType.COMPOUND, new CompoundTag(Map.of())));
+            assertEquals("2 × Int Array", listText(NbtTagType.INT_ARRAY, new IntArrayTag(new int[0]),
+                new IntArrayTag(new int[0])));
             assertEquals("0", listText(NbtTagType.END));
             return null;
         });
 
-        assertEquals("Plugin Type", new NbtTagTypeDefinition<>((byte) 100, NbtTag.EndTag.class, "Plugin Type",
-            _ -> NbtTag.EndTag.readFromNbt()).displayName());
+        assertEquals("Plugin Type", new NbtTagTypeDefinition<>((byte) 100, EndTag.class, "Plugin Type",
+            _ -> EndTag.readFromNbt()).displayName());
+    }
+
+    @Test
+    public void editsAValueInPlaceAndSavesIt() throws Exception {
+        Path file = Files.write(tempDirectory.resolve("level.dat"), fixture("all_tags.nbt"));
+        EditorOpenView view = open(file);
+        try {
+            onFxThread(() -> {
+                NbtViewerPane pane = show(view);
+                TreeView<NbtViewerPane.NbtNode> tree = pane.treeView();
+                tree.getSelectionModel().select(child(tree.getRoot(), "byteMin"));
+                press(tree, KeyCode.ENTER);
+                TextField field = editor(pane);
+                assertEquals("-128", field.getText());
+                field.setText("200");
+                press(field, KeyCode.ENTER);
+                assertSame(field, editor(pane));
+                assertFalse(((Label) pane.lookup(".nbt-edit-error")).getText().isEmpty());
+                assertFalse(pane.canUndo());
+
+                field.setText("42");
+                press(field, KeyCode.ENTER);
+                layout(pane);
+                assertNull(pane.lookup(".nbt-editor"));
+                assertEquals("byteMin", tree.getSelectionModel().getSelectedItem().getValue().label());
+                assertEquals(new ByteTag((byte) 42), child(tree.getRoot(), "byteMin").getValue().tag());
+                assertTrue(view.fileEditor().saveNow());
+                return null;
+            });
+
+            assertTrue(NbtParser.parse(Files.readAllBytes(file)).toString().contains("byteMin: ByteTag(42)"));
+        } finally {
+            close(view);
+        }
+    }
+
+    @Test
+    public void keepsTheValueWhenEditingIsCancelledOrNothingChanged() throws Exception {
+        EditorOpenView view = open(Files.write(tempDirectory.resolve("level.dat"), fixture("all_tags.nbt")));
+        try {
+            onFxThread(() -> {
+                NbtViewerPane pane = show(view);
+                TreeView<NbtViewerPane.NbtNode> tree = pane.treeView();
+                TreeItem<NbtViewerPane.NbtNode> item = child(tree.getRoot(), "modifiedUtf8");
+                for (KeyCode end : List.of(KeyCode.ENTER, KeyCode.ESCAPE)) {
+                    tree.getSelectionModel().select(item);
+                    press(tree, KeyCode.ENTER);
+                    if (end == KeyCode.ESCAPE) {
+                        editor(pane).setText("changed");
+                    }
+
+                    press(editor(pane), end);
+                    layout(pane);
+                    assertNull(pane.lookup(".nbt-editor"));
+                    assertSame(item, child(tree.getRoot(), "modifiedUtf8"));
+                    assertFalse(pane.canUndo());
+                }
+
+                return null;
+            });
+        } finally {
+            close(view);
+        }
+    }
+
+    @Test
+    public void renamesAddsAndDeletesTagsWithUndo() throws Exception {
+        EditorOpenView view = open(Files.write(tempDirectory.resolve("level.dat"), fixture("all_tags.nbt")));
+        try {
+            onFxThread(() -> {
+                NbtViewerPane pane = show(view);
+                TreeView<NbtViewerPane.NbtNode> tree = pane.treeView();
+                child(tree.getRoot(), "nested compound test").setExpanded(true);
+                tree.getSelectionModel().select(child(tree.getRoot(), "nested compound test"));
+                press(tree, KeyCode.F2);
+                editor(pane).setText("byteMin");
+                press(editor(pane), KeyCode.ENTER);
+                editor(pane).setText("nested");
+                press(editor(pane), KeyCode.ENTER);
+                layout(pane);
+                TreeItem<NbtViewerPane.NbtNode> nested = child(tree.getRoot(), "nested");
+                assertSame(nested, tree.getSelectionModel().getSelectedItem());
+                assertTrue(nested.isExpanded());
+                int size = nested.getChildren().size();
+
+                Menu add = (Menu) menuItem(tree, 7);
+                assertEquals(NbtTagType.values().length - 1, add.getItems().size());
+                add.getItems().get(2).fire();
+                layout(pane);
+                press(editor(pane), KeyCode.ESCAPE);
+                TreeItem<NbtViewerPane.NbtNode> added = tree.getSelectionModel().getSelectedItem();
+                assertEquals(new IntTag(0), added.getValue().tag());
+                assertEquals(size + 1, added.getParent().getChildren().size());
+
+                press(tree, KeyCode.DELETE);
+                assertEquals(size, child(tree.getRoot(), "nested").getChildren().size());
+                assertSame(child(tree.getRoot(), "nested").getChildren().getLast(),
+                    tree.getSelectionModel().getSelectedItem());
+
+                pane.undo();
+                assertEquals(size + 1, child(tree.getRoot(), "nested").getChildren().size());
+                pane.undo();
+                pane.undo();
+                assertFalse(pane.canUndo());
+                assertEquals(size, child(tree.getRoot(), "nested compound test").getChildren().size());
+                pane.redo();
+                child(tree.getRoot(), "nested");
+                return null;
+            });
+        } finally {
+            close(view);
+        }
+    }
+
+    @Test
+    public void protectsTheRootAndKeepsListsToOneType() throws Exception {
+        EditorOpenView view = open(Files.write(tempDirectory.resolve("level.dat"), fixture("all_tags.nbt")));
+        try {
+            onFxThread(() -> {
+                NbtViewerPane pane = show(view);
+                TreeView<NbtViewerPane.NbtNode> tree = pane.treeView();
+                tree.getSelectionModel().select(tree.getRoot());
+                assertTrue(menuItem(tree, 8).isDisable());
+                assertFalse(menuItem(tree, 6).isDisable());
+                press(tree, KeyCode.DELETE);
+                assertFalse(pane.canUndo());
+
+                tree.getSelectionModel().select(child(tree.getRoot(), "byteArray"));
+                assertTrue(menuItem(tree, 5).isDisable());
+                Menu add = (Menu) menuItem(tree, 7);
+                assertEquals(1, add.getItems().size());
+                add.getItems().getFirst().fire();
+                assertEquals("[1000]", tree.getSelectionModel().getSelectedItem().getValue().label());
+                press(editor(pane), KeyCode.ESCAPE);
+                assertTrue(menuItem(tree, 6).isDisable());
+                return null;
+            });
+        } finally {
+            close(view);
+        }
+    }
+
+    @Test
+    public void asksBeforeAnExternalChangeReplacesEdits() throws Exception {
+        WorkspaceModes.initialize();
+        for (boolean reload : new boolean[]{true, false}) {
+            byte[] original = fixture("all_tags.uncompressed.nbt");
+            Path file = Files.write(tempDirectory.resolve("level.dat"), original);
+            EditorOpenView view = open(file);
+            try {
+                Stage owner = onFxThread(() -> {
+                    NbtViewerPane pane = show(view);
+                    Platform.setImplicitExit(false);
+                    ThemeManager.init();
+                    var stage = new Stage();
+                    stage.setOpacity(0);
+                    stage.setScene(pane.getScene());
+                    stage.show();
+                    TreeView<NbtViewerPane.NbtNode> tree = pane.treeView();
+                    tree.getSelectionModel().select(child(tree.getRoot(), "byteMin"));
+                    press(tree, KeyCode.DELETE);
+                    Files.write(file, replace(original, "Eggbert", "Eggbart"));
+                    handleExternalChange(view.fileEditor());
+                    return stage;
+                });
+
+                await(() -> ownedBy(owner) != null);
+                Stage shown = onFxThread(() -> ownedBy(owner));
+                onFxThread(() -> {
+                    assertTrue(pane(view).canUndo());
+                    List<Button> buttons = shown.getScene().getRoot().lookupAll(".button").stream()
+                        .filter(Button.class::isInstance).map(Button.class::cast).toList();
+                    buttons.get(2).fire();
+                    buttons.get(reload ? 0 : 1).fire();
+                    return null;
+                });
+
+                await(() -> !shown.isShowing() && pane(view).canUndo() != reload);
+                onFxThread(() -> {
+                    owner.close();
+                    return null;
+                });
+
+                String saved = NbtParser.parse(Files.readAllBytes(file)).toString();
+                assertEquals(reload, saved.contains("Eggbart"));
+                assertEquals(reload, saved.contains("byteMin"));
+            } finally {
+                close(view);
+            }
+        }
+    }
+
+    @Test
+    public void savesTheFieldThatIsStillOpen() throws Exception {
+        Path file = Files.write(tempDirectory.resolve("level.dat"), fixture("all_tags.nbt"));
+        EditorOpenView view = open(file);
+        try {
+            onFxThread(() -> {
+                NbtViewerPane pane = show(view);
+                TreeView<NbtViewerPane.NbtNode> tree = pane.treeView();
+                tree.getSelectionModel().select(child(tree.getRoot(), "byteMin"));
+                press(tree, KeyCode.ENTER);
+                editor(pane).setText("42");
+                assertTrue(view.fileEditor().saveNow());
+                layout(pane);
+                assertNull(pane.lookup(".nbt-editor"));
+                assertTrue(NbtParser.parse(Files.readAllBytes(file)).toString().contains("byteMin: ByteTag(42)"));
+
+                press(tree, KeyCode.ENTER);
+                TextField field = editor(pane);
+                field.setText("200");
+                view.fileEditor().saveNow();
+                layout(pane);
+                assertSame(field, editor(pane));
+                assertEquals("200", field.getText());
+                assertTrue(NbtParser.parse(Files.readAllBytes(file)).toString().contains("byteMin: ByteTag(42)"));
+                return null;
+            });
+        } finally {
+            close(view);
+        }
+    }
+
+    @Test
+    public void cutsAndPastesTagsKeepingTheirNames() throws Exception {
+        EditorOpenView view = open(Files.write(tempDirectory.resolve("level.dat"), fixture("all_tags.nbt")));
+        try {
+            onFxThread(() -> {
+                NbtViewerPane pane = show(view);
+                TreeView<NbtViewerPane.NbtNode> tree = pane.treeView();
+                int size = tree.getRoot().getChildren().size();
+                tree.getSelectionModel().select(tree.getRoot());
+                assertFalse(pane.canCutSelected());
+                tree.getSelectionModel().select(child(tree.getRoot(), "byteMin"));
+                copied(() -> {
+                    pane.cutSelected();
+                    assertEquals(size - 1, tree.getRoot().getChildren().size());
+                    tree.getSelectionModel().select(tree.getRoot());
+                    pane.paste();
+                    assertEquals("byteMin", tree.getSelectionModel().getSelectedItem().getValue().label());
+                    assertEquals(new ByteTag((byte) -128),
+                        tree.getSelectionModel().getSelectedItem().getValue().tag());
+                    assertEquals(size, tree.getRoot().getChildren().size());
+
+                    tree.getSelectionModel().select(child(tree.getRoot(), "modifiedUtf8"));
+                    int index = tree.getRoot().getChildren().indexOf(tree.getSelectionModel().getSelectedItem());
+                    pane.paste();
+                    TreeItem<NbtViewerPane.NbtNode> pasted = tree.getRoot().getChildren().get(index + 1);
+                    assertSame(pasted, tree.getSelectionModel().getSelectedItem());
+                    assertNotEquals("byteMin", pasted.getValue().label());
+                    assertTrue(pasted.getValue().label().startsWith("byteMin"));
+                });
+
+                for (int change = 0; change < 3; change++) {
+                    pane.undo();
+                }
+
+                assertFalse(pane.canUndo());
+                assertEquals(size, tree.getRoot().getChildren().size());
+                return null;
+            });
+        } finally {
+            close(view);
+        }
+    }
+
+    @Test
+    public void pastesTextFromElsewhereAndExplainsWhatCannotBePasted() throws Exception {
+        EditorOpenView view = open(Files.write(tempDirectory.resolve("level.dat"), fixture("all_tags.nbt")));
+        try {
+            onFxThread(() -> {
+                NbtViewerPane pane = show(view);
+                TreeView<NbtViewerPane.NbtNode> tree = pane.treeView();
+                tree.getSelectionModel().select(tree.getRoot());
+                copied(() -> {
+                    Clipboard.getSystemClipboard().setContent(Map.of(DataFormat.PLAIN_TEXT, "{broken:"));
+                    pane.paste();
+                    layout(pane);
+                    assertFalse(((Label) pane.lookup(".nbt-edit-error")).getText().isEmpty());
+                    assertFalse(pane.canUndo());
+
+                    Clipboard.getSystemClipboard().setContent(Map.of(DataFormat.PLAIN_TEXT, "{x:1}"));
+                    pane.paste();
+                    layout(pane);
+                    assertEquals("", ((Label) pane.lookup(".nbt-edit-error")).getText());
+                    editor(pane).setText("pasted");
+                    press(editor(pane), KeyCode.ENTER);
+                    assertEquals(SnbtParser.parse("{x:1}"), child(tree.getRoot(), "pasted").getValue().tag());
+                });
+
+                return null;
+            });
+        } finally {
+            close(view);
+        }
+    }
+
+    private static Stage ownedBy(Stage owner) {
+        return Window.getWindows().stream().filter(Stage.class::isInstance).map(Stage.class::cast)
+            .filter(stage -> stage.getOwner() == owner).findFirst().orElse(null);
+    }
+
+    private static NbtViewerPane show(EditorOpenView view) {
+        NbtViewerPane pane = pane(view);
+        new Scene(pane, 600, 2000);
+        layout(pane);
+        return pane;
+    }
+
+    private static void layout(NbtViewerPane pane) {
+        pane.applyCss();
+        pane.layout();
+    }
+
+    private static TextField editor(NbtViewerPane pane) {
+        return assertInstanceOf(TextField.class, pane.lookup(".nbt-editor"));
+    }
+
+    private static MenuItem menuItem(TreeView<?> tree, int index) {
+        ContextMenu menu = tree.getContextMenu();
+        Event.fireEvent(menu, new WindowEvent(menu, WindowEvent.WINDOW_SHOWING));
+        return menu.getItems().get(index);
+    }
+
+    private static void press(Node target, KeyCode code) {
+        target.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", code, false, false, false, false));
     }
 
     private static String listText(NbtTagType type, NbtTag... entries) {
-        return assertInstanceOf(Label.class, new NbtTag.ListTag(type.getId(), List.of(entries)).render()).getText();
+        return assertInstanceOf(Label.class, new ListTag(type.getId(), List.of(entries)).render()).getText();
     }
 
-    /**
-     * Runs a copy action and returns what it put on the clipboard, restoring the clipboard's previous text after.
-     */
-    private static String copied(Runnable action) {
-        Clipboard clipboard = Clipboard.getSystemClipboard();
-        String previous = clipboard.getString();
+    private static String copied(Runnable action) throws ReflectiveOperationException {
+        // Use JavaFX's in-memory clipboard to keep tests isolated from the desktop clipboard.
+        Field systemClipboard = Clipboard.class.getDeclaredField("systemClipboard");
+        Method getLocalClipboard = Clipboard.class.getDeclaredMethod("getLocalClipboardImpl");
+        systemClipboard.setAccessible(true);
+        getLocalClipboard.setAccessible(true);
+        Object original = systemClipboard.get(null);
+        Clipboard clipboard = (Clipboard) getLocalClipboard.invoke(null);
+        systemClipboard.set(null, clipboard);
         try {
             clipboard.setContent(Map.of(DataFormat.PLAIN_TEXT, NOTHING_COPIED));
             action.run();
             return clipboard.getString();
         } finally {
-            if (previous != null) {
-                clipboard.setContent(Map.of(DataFormat.PLAIN_TEXT, previous));
-            }
+            systemClipboard.set(null, original);
+            clipboard.clear();
         }
     }
 
@@ -416,10 +755,10 @@ public class NbtViewerPaneTest {
     private static NbtTag compound(int size) {
         Map<String, NbtTag> entries = new LinkedHashMap<>();
         for (int index = 0; index < size; index++) {
-            entries.put("entry" + index, new NbtTag.StringTag("value"));
+            entries.put("entry" + index, new StringTag("value"));
         }
 
-        return new NbtTag.CompoundTag(Map.of("", new NbtTag.CompoundTag(entries)));
+        return new CompoundTag(Map.of("", new CompoundTag(entries)));
     }
 
     private static EditorOpenView open(Path file) throws Exception {

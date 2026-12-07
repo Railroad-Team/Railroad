@@ -1,5 +1,6 @@
-package dev.railroadide.railroad.minecraft.nbt;
+package dev.railroadide.railroad.minecraft.nbt.io;
 
+import dev.railroadide.railroad.minecraft.nbt.io.exception.NbtParseException;
 import dev.railroadide.railroad.settings.Settings;
 
 import java.io.DataInputStream;

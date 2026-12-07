@@ -1186,11 +1186,12 @@ public class TextEditorPane extends CodeArea implements FileBackedEditor {
      */
     protected void showExternalChangeDialog(String disk) {
         if (externalChangeDialog == null) {
-            externalChangeDialog = new ExternalChangeDialog(this, () -> resolveExternalChange(true),
-                () -> resolveExternalChange(false));
+            externalChangeDialog = new ExternalChangeDialog(this, getFilePath(), getStyle(),
+                () -> resolveExternalChange(true), () -> resolveExternalChange(false));
         }
 
-        externalChangeDialog.update(getText(), disk);
+        String mine = getText();
+        externalChangeDialog.update(() -> mine, () -> disk);
     }
 
     /**
