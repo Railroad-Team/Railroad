@@ -5,9 +5,17 @@ import dev.railroadide.railroad.minecraft.nbt.io.exception.NbtWriteException;
 
 import java.io.DataOutputStream;
 
+/**
+ * Writes binary NBT payloads to a {@link DataOutputStream}.
+ */
 public class DataOutputStreamNbtWriter implements NbtWriter {
     private final DataOutputStream dataOutputStream;
 
+    /**
+     * Creates a writer that does not close or flush the stream.
+     *
+     * @param dataOutputStream destination for the payloads
+     */
     public DataOutputStreamNbtWriter(DataOutputStream dataOutputStream) {
         this.dataOutputStream = dataOutputStream;
     }

@@ -69,6 +69,13 @@ public interface NbtTag {
         return Map.of();
     }
 
+    /**
+     * Builds a label showing a tag value.
+     *
+     * @param text text to show
+     * @param className style class added to the label
+     * @return the label
+     */
     @ApiStatus.Internal
     static Node defaultRender(String text, String className) {
         var label = new Label(text);
@@ -76,6 +83,13 @@ public interface NbtTag {
         return label;
     }
 
+    /**
+     * Appends a compound key, quoting it only when it is empty or contains characters that need quotes.
+     *
+     * @param builder destination for the SNBT text
+     * @param key key to write
+     * @param format layout and syntax to use
+     */
     @ApiStatus.Internal
     static void writeSnbtKey(StringBuilder builder, String key, SnbtFormat format) {
         if (!key.isEmpty() && key.chars().allMatch(character -> SnbtParser.isBareCharacter((char) character))) {
@@ -85,6 +99,14 @@ public interface NbtTag {
         }
     }
 
+    /**
+     * Appends a double-quoted string. Quotes and backslashes are always escaped, and control characters only when the
+     * format allows {@link SnbtSyntax#ESCAPE_SEQUENCE}.
+     *
+     * @param builder destination for the SNBT text
+     * @param value string to write
+     * @param format layout and syntax to use
+     */
     @ApiStatus.Internal
     static void writeSnbtString(StringBuilder builder, String value, SnbtFormat format) {
         boolean escapeControls = format.allows(SnbtSyntax.ESCAPE_SEQUENCE);

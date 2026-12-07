@@ -16,6 +16,8 @@ public record NbtPath(List<Integer> indexes) {
 
     /**
      * Copies the indexes.
+     *
+     * @param indexes child indexes from the root down, empty for the root itself
      */
     public NbtPath {
         indexes = List.copyOf(indexes);
