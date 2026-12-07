@@ -6,7 +6,9 @@ import javafx.beans.value.ChangeListener;
 import javafx.css.PseudoClass;
 import javafx.scene.Node;
 import javafx.scene.layout.Region;
+import org.fxmisc.flowless.VirtualizedScrollPane;
 import org.jspecify.annotations.Nullable;
+import org.fxmisc.richtext.CodeArea;
 
 import java.util.Objects;
 
@@ -20,11 +22,14 @@ public final class EditorFindHost extends Region {
     private static final PseudoClass OVERLAYING = PseudoClass.getPseudoClass("overlaying");
 
     private final Node content;
+    private final Node viewport;
     private final InvalidationListener relayout = _ -> requestLayout();
     // A change listener keeps the lazily evaluated scroll offset current, so every scroll is reported.
     private final ChangeListener<Double> scrollListener = (_, _, _) -> requestLayout();
     private TextEditorPane editor;
     private FindReplaceBar bar;
+    private CodeArea renamePreview;
+    private VirtualizedScrollPane<CodeArea> renameViewport;
 
     /**
      * Creates a host for editor content.
@@ -33,8 +38,9 @@ public final class EditorFindHost extends Region {
      */
     public EditorFindHost(Node content) {
         this.content = Objects.requireNonNull(content, "content");
+        this.viewport = content instanceof TextEditorPane text ? new VirtualizedScrollPane<>(text) : content;
         getStyleClass().add("editor-find-host");
-        getChildren().add(content);
+        getChildren().add(viewport);
     }
 
     /**
@@ -80,7 +86,16 @@ public final class EditorFindHost extends Region {
      * @return whether a source editor is present
      */
     public boolean canFind() {
-        return editor != null;
+        return editor != null && renamePreview == null;
+    }
+
+    /**
+     * Returns the editing surface that receives clipboard and undo commands in this tab.
+     *
+     * @return active text surface, or null for non-text content
+     */
+    public @Nullable CodeArea editingSurface() {
+        return renamePreview == null ? editor : renamePreview;
     }
 
     /**
@@ -112,9 +127,29 @@ public final class EditorFindHost extends Region {
         return snapSizeY(Math.max(0, barHeight - scrollY));
     }
 
+    /**
+     * Places the temporary rename editor over the hosted document, or reveals the source when the session ends.
+     *
+     * @param preview inline rename editor, or null to remove it
+     */
+    public void setRenamePreview(@Nullable CodeArea preview) {
+        if (renameViewport != null) {
+            getChildren().remove(renameViewport);
+            renameViewport.removeContent();
+        }
+
+        renamePreview = preview;
+        renameViewport = preview == null ? null : new VirtualizedScrollPane<>(preview);
+        if (renameViewport != null) {
+            getChildren().add(renameViewport);
+        }
+
+        requestLayout();
+    }
+
     @Override
     public void requestFocus() {
-        content.requestFocus();
+        (renamePreview == null ? content : renamePreview).requestFocus();
     }
 
     @Override
@@ -126,7 +161,11 @@ public final class EditorFindHost extends Region {
         double barWidth = barWidth(width);
         double barHeight = barHeight(barWidth);
         double reserved = Math.min(reservedHeight(), height);
-        content.resizeRelocate(left, top + reserved, width, height - reserved);
+        viewport.resizeRelocate(left, top + reserved, width, height - reserved);
+        if (renameViewport != null) {
+            renameViewport.resizeRelocate(left, top + reserved, width, height - reserved);
+        }
+
         if (bar != null && bar.isVisible()) {
             bar.resizeRelocate(left, top, barWidth, barHeight);
             bar.pseudoClassStateChanged(OVERLAYING, reserved < barHeight);
@@ -135,12 +174,12 @@ public final class EditorFindHost extends Region {
 
     @Override
     protected double computePrefWidth(double height) {
-        return snappedLeftInset() + content.prefWidth(height) + snappedRightInset();
+        return snappedLeftInset() + viewport.prefWidth(height) + snappedRightInset();
     }
 
     @Override
     protected double computePrefHeight(double width) {
-        return snappedTopInset() + content.prefHeight(width) + snappedBottomInset();
+        return snappedTopInset() + viewport.prefHeight(width) + snappedBottomInset();
     }
 
     private double barWidth(double available) {

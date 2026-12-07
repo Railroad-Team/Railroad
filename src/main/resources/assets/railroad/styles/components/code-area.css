@@ -288,6 +288,12 @@
     -fx-fill: transparent;
 }
 
+.code-area .inline-rename-occurrence {
+    -rtfx-background-color: -color-accent-subtle;
+    -rtfx-underline-color: -color-accent-emphasis;
+    -rtfx-underline-width: 1px;
+}
+
 .rename-dialog .rename-heading {
     -fx-font-size: 1.15em;
     -fx-font-weight: bold;
@@ -301,8 +307,72 @@
     -fx-text-fill: -color-warning-fg;
 }
 
-.workspace-edit-preview .workspace-edit-preview-file {
+.workspace-edit-preview {
+    -fx-background-color: -color-surface-editor;
+    -fx-border-color: -color-border-subtle;
+    -fx-border-radius: 4px;
+    -fx-background-radius: 4px;
+    -fx-padding: 1px;
+}
+
+.workspace-edit-preview .workspace-edit-preview-area {
+    -fx-background-color: transparent;
+}
+
+.workspace-edit-preview .paragraph-text.workspace-edit-preview-file {
+    -fx-padding: 4 8 2 8;
+}
+
+.workspace-edit-preview .workspace-edit-preview-file-name {
+    -fx-font-family: "System";
     -fx-font-weight: bold;
+    -fx-fill: -color-fg-default;
+}
+
+.workspace-edit-preview .workspace-edit-preview-file-detail {
+    -fx-font-family: "System";
+    -fx-fill: -color-fg-muted;
+}
+
+.workspace-edit-preview .paragraph-text.workspace-edit-preview-added {
+    -fx-background-color: -color-success-muted;
+}
+
+.workspace-edit-preview .paragraph-text.workspace-edit-preview-removed {
+    -fx-background-color: -color-danger-muted;
+}
+
+.workspace-edit-preview .workspace-edit-preview-gutter {
+    -fx-padding: 0 6 0 8;
+}
+
+.workspace-edit-preview .workspace-edit-preview-gutter.workspace-edit-preview-added {
+    -fx-background-color: -color-success-muted;
+}
+
+.workspace-edit-preview .workspace-edit-preview-gutter.workspace-edit-preview-removed {
+    -fx-background-color: -color-danger-muted;
+}
+
+.workspace-edit-preview .workspace-edit-preview-number {
+    -fx-font-family: "JetBrains Mono";
+    -fx-text-fill: -color-fg-subtle;
+}
+
+.workspace-edit-preview .workspace-edit-preview-sign {
+    -fx-font-family: "JetBrains Mono";
+    -fx-font-weight: bold;
+    -fx-text-fill: -color-fg-subtle;
+    -fx-min-width: 1em;
+    -fx-alignment: center;
+}
+
+.workspace-edit-preview .workspace-edit-preview-added .workspace-edit-preview-sign {
+    -fx-text-fill: -color-success-emphasis;
+}
+
+.workspace-edit-preview .workspace-edit-preview-removed .workspace-edit-preview-sign {
+    -fx-text-fill: -color-danger-emphasis;
 }
 
 .code-area .editor-code-action-bulb {
@@ -311,23 +381,70 @@
 }
 
 .code-action-menu {
-    -fx-background-color: rgba(40, 40, 40, 0.95);
-    -fx-padding: 6px;
+    -fx-background-color: -color-surface-panel;
     -fx-background-radius: 6px;
     -fx-border-radius: 6px;
-    -fx-border-color: rgba(255, 255, 255, 0.25);
+    -fx-border-color: -color-border-default;
 }
 
-.code-action-menu .code-action-status {
-    -fx-text-fill: white;
+.code-action-header,
+.code-action-footer {
+    -fx-padding: 8px 12px;
+    -fx-border-color: -color-border-subtle;
 }
 
-.code-action-list .code-action-preferred {
+.code-action-header {
+    -fx-border-width: 0 0 1px 0;
     -fx-font-weight: bold;
 }
 
-.code-action-list .code-action-unavailable {
-    -fx-opacity: 0.6;
+.code-action-header .ikonli-font-icon,
+.code-action-list .code-action-preferred .ikonli-font-icon {
+    -fx-icon-color: -color-warning-fg;
+}
+
+.code-action-menu .code-action-list,
+.code-action-menu .code-action-list:focused {
+    -fx-background-color: transparent;
+    -fx-border-width: 0;
+    -fx-padding: 0;
+}
+
+.code-action-menu .code-action-list .list-cell {
+    -fx-padding: 0 12px;
+    -fx-graphic-text-gap: 8px;
+    -fx-border-width: 0 0 0 2px;
+    -fx-border-color: transparent;
+    -fx-text-fill: -color-fg-default;
+}
+
+.code-action-menu .code-action-list .list-cell:filled:selected {
+    -fx-background-color: -color-accent-muted;
+    -fx-border-color: transparent transparent transparent -color-accent-emphasis;
+}
+
+.code-action-menu .code-action-list .code-action-unavailable {
+    -fx-text-fill: -color-fg-muted;
+}
+
+.code-action-list .ikonli-font-icon {
+    -fx-icon-size: 11px;
+    -fx-icon-color: -color-fg-muted;
+}
+
+.code-action-preview-pane {
+    -fx-padding: 8px 12px 4px 12px;
+    -fx-border-width: 1px 0 0 0;
+    -fx-border-color: -color-border-subtle;
+}
+
+.code-action-menu .code-action-status {
+    -fx-text-fill: -color-fg-muted;
+    -fx-font-size: 0.9em;
+}
+
+.code-action-footer {
+    -fx-border-width: 1px 0 0 0;
 }
 
 .code-action-menu .code-action-status.code-action-error {

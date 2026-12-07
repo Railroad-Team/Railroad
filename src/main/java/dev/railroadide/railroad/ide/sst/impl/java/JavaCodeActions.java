@@ -1,29 +1,32 @@
 package dev.railroadide.railroad.ide.sst.impl.java;
 
 import dev.railroadide.railroad.ide.diagnostics.EditorDiagnostic.TextEditorDiagnostic;
+import dev.railroadide.railroad.ide.diagnostics.rules.java.JavaSemanticRules;
 import dev.railroadide.railroad.ide.language.impl.index.JavaWorkspaceAnalysis;
 import dev.railroadide.railroad.ide.sst.document.api.TextDocumentSnapshot;
 import dev.railroadide.railroad.ide.sst.document.api.TextRange;
 import dev.railroadide.railroad.ide.sst.edit.api.WorkspaceEdit;
 import dev.railroadide.railroad.ide.sst.java.api.JavaSymbolKind;
+import dev.railroadide.railroad.ide.sst.java.api.JavaTypes;
 import dev.railroadide.railroad.ide.sst.project.JavaProjectSemanticIndex;
 import dev.railroadide.railroad.ide.sst.project.JavaSymbolIndex;
 import dev.railroadide.railroad.ide.sst.provider.api.CodeAction;
 import dev.railroadide.railroad.ide.sst.provider.api.CodeActionRequest;
 import dev.railroadide.railroad.ide.sst.request.api.FeatureRequestContext;
+import dev.railroadide.railroad.ide.sst.semantic.api.Type;
 import dev.railroadide.railroad.ide.sst.syntax.api.SyntaxNode;
 import dev.railroadide.railroad.ide.sst.syntax.api.SyntaxToken;
+import dev.railroadide.railroad.ide.sst.syntax.api.SyntaxTree;
 import dev.railroadide.railroad.plugin.spi.editor.TextReplacement;
+import dev.railroadide.railroad.plugin.spi.inspection.JavaRuleContext;
 import org.jspecify.annotations.Nullable;
 
-import java.lang.module.ModuleFinder;
-import java.lang.module.ModuleReference;
 import java.util.*;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
- * Java quick fixes for imports: add an import for an unresolved simple type name, remove an unused import and
- * remove a duplicate import.
+ * Java quick fixes for imports, missing inherited method implementations, and assignment casts.
  * <p>
  * Fixes are verified against the captured document and workspace, never derived from diagnostics alone. An import
  * is added only when the name provably resolves to no type in the file, and exactly one accessible top-level type
@@ -45,6 +48,11 @@ public final class JavaCodeActions {
     private static final String ADD_IMPORT = "java:add-import:";
     private static final String REMOVE_UNUSED = "java:remove-unused-import:";
     private static final String REMOVE_DUPLICATE = "java:remove-duplicate-import:";
+    private static final String IMPLEMENT_METHODS = "java:implement-methods:";
+    private static final String ADD_CAST = "java:add-cast:";
+    private static final String CREATE_CONSTRUCTOR = "java:create-constructor:";
+    private static final Set<String> NUMERIC_PRIMITIVES = Set.of("byte", "short", "char", "int", "long", "float",
+        "double");
     private static final String IDENTIFIER = "JAVA_TOKEN_IDENTIFIER";
     private static final String TYPE_REFERENCE = "JAVA_TYPE_REFERENCE";
     private static final String NAME_EXPRESSION = "JAVA_NAME_EXPRESSION";
@@ -61,9 +69,10 @@ public final class JavaCodeActions {
     private final FeatureRequestContext context;
     private final Function<FeatureRequestContext, JavaWorkspaceAnalysis> capture;
     private final @Nullable TextDocumentSnapshot snapshot;
-    private @Nullable SyntaxNode root;
+    private @Nullable SyntaxTree tree;
     private @Nullable Names names;
     private @Nullable JavaSymbolIndex symbols;
+    private @Nullable JavaRuleContext resolution;
 
     /**
      * Binds the engine to one captured request.
@@ -82,7 +91,7 @@ public final class JavaCodeActions {
     }
 
     /**
-     * Discovers the import fixes touching the requested range or its diagnostics.
+     * Discovers the quick fixes touching the requested range or its diagnostics.
      *
      * @param request caret or selection and nearby diagnostics
      * @return deferred and unavailable actions, preferred fixes first
@@ -96,6 +105,23 @@ public final class JavaCodeActions {
         List<CodeAction> actions = new ArrayList<>();
         discoverImportRemovals(request, diagnostics, actions);
         discoverMissingImports(request, diagnostics, actions);
+        for (TextEditorDiagnostic diagnostic : diagnostics) {
+            if (!JavaSemanticRules.INCOMPATIBLE_ASSIGNMENT.id().equals(diagnostic.code()))
+                continue;
+
+            CastFix fix = assignmentCast(diagnostic.location().range());
+            if (fix != null) {
+                actions.add(CodeAction.deferred("Cast to " + fix.type(), ADD_CAST + diagnostic.location().range().start)
+                    .withDiagnostics(List.of(diagnostic)));
+            }
+        }
+
+        discoverImplementations(root(), request, diagnostics.stream()
+            .filter(diagnostic -> JavaSemanticRules.MISSING_METHOD_IMPLEMENTATIONS.id().equals(diagnostic.code()))
+            .toList(), actions);
+        discoverSuperConstructors(root(), request, diagnostics.stream()
+            .filter(diagnostic -> JavaSemanticRules.NO_DEFAULT_SUPER_CONSTRUCTOR.id().equals(diagnostic.code()))
+            .toList(), actions);
         context.checkActive();
         return actions.stream().sorted(Comparator.comparing(action -> !action.preferred())).toList();
     }
@@ -126,7 +152,388 @@ public final class JavaCodeActions {
         if (data.startsWith(ADD_IMPORT))
             return resolveAddition(action, data.substring(ADD_IMPORT.length()));
 
+        if (data.startsWith(IMPLEMENT_METHODS))
+            return resolveImplementation(action, data.substring(IMPLEMENT_METHODS.length()));
+
+        if (data.startsWith(CREATE_CONSTRUCTOR))
+            return resolveSuperConstructor(action, data.substring(CREATE_CONSTRUCTOR.length()));
+
+        if (data.startsWith(ADD_CAST)) {
+            for (TextEditorDiagnostic diagnostic : currentDiagnostics(action.diagnostics())) {
+                TextRange range = diagnostic.location().range();
+                if (!JavaSemanticRules.INCOMPATIBLE_ASSIGNMENT.id().equals(diagnostic.code())
+                    || !data.equals(ADD_CAST + range.start))
+                    continue;
+
+                CastFix fix = assignmentCast(range);
+                if (fix != null)
+                    return action.withEdit(WorkspaceEdit.builder(action.title()).replace(snapshot, fix.edit()).build());
+            }
+
+            return action.asUnavailable("The assignment no longer needs this cast");
+        }
+
         return action.asUnavailable("Unsupported action");
+    }
+
+    private @Nullable CastFix assignmentCast(TextRange range) {
+        SyntaxNode site = assignmentAt(root(), range);
+        if (site == null)
+            return null;
+
+        JavaRuleContext rules = resolution();
+        SyntaxNode value;
+        Type target;
+        if (site.kind().equals(JavaSyntaxKinds.VARIABLE_DECLARATOR)) {
+            value = rules.firstDirectExpressionChild(site);
+            target = rules.declaredTypeOfVariable(site);
+        } else {
+            List<SyntaxNode> operands = rules.directExpressionChildren(site);
+            if (operands.size() != 2 || !rules.hasOperatorToken(site, JavaTokenType.EQUALS))
+                return null;
+
+            value = operands.getLast();
+            target = rules.inferredType(operands.getFirst()).orElse(null);
+        }
+
+        if (value == null || target == null)
+            return null;
+
+        SyntaxNode unwrapped = rules.unwrapTransparentExpression(value);
+        Type source = unwrapped == null ? null : rules.inferredType(unwrapped).orElse(null);
+        if (source == null || rules.isAssignable(target, source, site))
+            return null;
+
+        String castType = castType(rules, target, source, site);
+        SyntaxToken first = expressionEdge(value, false);
+        SyntaxToken last = expressionEdge(value, true);
+        if (castType == null || first == null || last == null)
+            return null;
+
+        var expression = new TextRange(first.start(), last.end());
+        String operand = snapshot.text().substring(expression.start, expression.end);
+        String grouped = switch (value.kind().id()) {
+            case "JAVA_NAME_EXPRESSION", "JAVA_LITERAL_EXPRESSION", "JAVA_PARENTHESIZED_EXPRESSION",
+                "JAVA_FIELD_ACCESS_EXPRESSION", "JAVA_METHOD_INVOCATION_EXPRESSION",
+                "JAVA_ARRAY_ACCESS_EXPRESSION", "JAVA_CLASS_INSTANCE_CREATION_EXPRESSION" -> operand;
+            default -> "(" + operand + ")";
+        };
+
+        return new CastFix(castType, new TextReplacement(expression, "(" + castType + ") " + grouped));
+    }
+
+    private static @Nullable String castType(JavaRuleContext rules, Type target, Type source, SyntaxNode site) {
+        if (target.kind() == JavaTypes.Kind.PRIMITIVE && source.kind() == JavaTypes.Kind.PRIMITIVE)
+            return NUMERIC_PRIMITIVES.contains(target.displayName())
+                && NUMERIC_PRIMITIVES.contains(source.displayName())
+                    ? target.displayName()
+                    : null;
+
+        if (!(target instanceof JavaTypes.DeclaredType destination) || !destination.typeArguments().isEmpty()
+            || !(source instanceof JavaTypes.DeclaredType origin) || !origin.typeArguments().isEmpty())
+            return null;
+
+        String from = rules.resolveQualifiedTypeName(origin.displayName(), site);
+        String to = rules.resolveQualifiedTypeName(destination.displayName(), site);
+        if (from == null || to == null || from.equals(to) || !rules.isTypeHierarchyKnown(to)
+            || !rules.isTypeHierarchyKnown(from) || !rules.isSubtype(to, from) || !rules.isTypeAccessible(to, site))
+            return null;
+
+        String simple = rules.simpleTypeName(to);
+        return to.equals(rules.resolveQualifiedTypeName(simple, site)) ? simple : to.replace('$', '.');
+    }
+
+    private @Nullable SyntaxNode assignmentAt(SyntaxNode node, TextRange range) {
+        context.checkActive();
+        if (node.start() > range.start || node.end() < range.end)
+            return null;
+
+        if (node.start() == range.start && node.end() == range.end
+            && (node.kind().equals(JavaSyntaxKinds.VARIABLE_DECLARATOR)
+                || node.kind().equals(JavaSyntaxKinds.ASSIGNMENT_EXPRESSION)))
+            return node;
+
+        for (SyntaxNode child : node.children()) {
+            SyntaxNode site = assignmentAt(child, range);
+            if (site != null)
+                return site;
+        }
+
+        return null;
+    }
+
+    private static @Nullable SyntaxToken expressionEdge(SyntaxNode node, boolean fromEnd) {
+        if (node.width() == 0)
+            return null;
+
+        if (node instanceof SyntaxToken token)
+            return JavaSemanticAnalyzer.isTriviaToken(token) ? null : token;
+
+        for (SyntaxNode child : fromEnd ? node.children().reversed() : node.children()) {
+            SyntaxToken edge = expressionEdge(child, fromEnd);
+            if (edge != null)
+                return edge;
+        }
+
+        return null;
+    }
+
+    private record CastFix(String type, TextReplacement edit) {
+    }
+
+    private void discoverImplementations(
+        SyntaxNode node,
+        CodeActionRequest request,
+        List<TextEditorDiagnostic> diagnostics,
+        List<CodeAction> actions
+    ) {
+        context.checkActive();
+        if (!request.touches(node.start(), node.end()) && diagnostics.stream()
+            .noneMatch(diagnostic -> within(diagnostic, node.start(), node.end())))
+            return;
+
+        SyntaxNode body = JavaMethodOverrides.implementationBody(node);
+        if (body != null) {
+            List<TextEditorDiagnostic> fixed = diagnostics.stream()
+                .filter(diagnostic -> within(diagnostic, node.start(), body.start()))
+                .toList();
+            if ((request.touches(node.start(), body.start()) || !fixed.isEmpty())
+                && JavaMethodOverrides.missingImplementation(tree(), node, symbols(), context::checkActive) != null) {
+                actions.add(CodeAction.deferred("Implement missing methods", IMPLEMENT_METHODS + body.start())
+                    .withDiagnostics(fixed).asPreferred());
+            }
+        }
+
+        for (SyntaxNode child : node.children()) {
+            if (!(child instanceof SyntaxToken)) {
+                discoverImplementations(child, request, diagnostics, actions);
+            }
+        }
+    }
+
+    private void discoverSuperConstructors(
+        SyntaxNode node,
+        CodeActionRequest request,
+        List<TextEditorDiagnostic> diagnostics,
+        List<CodeAction> actions
+    ) {
+        context.checkActive();
+        if (!request.touches(node.start(), node.end()) && diagnostics.stream()
+            .noneMatch(diagnostic -> within(diagnostic, node.start(), node.end())))
+            return;
+
+        SyntaxNode body = JavaSyntaxKinds.CLASS_DECLARATION.equals(node.kind())
+            ? JavaSemanticAnalyzer.directChild(node, JavaSyntaxKinds.CLASS_BODY.id())
+            : null;
+        if (body != null) {
+            List<TextEditorDiagnostic> fixed = diagnostics.stream()
+                .filter(diagnostic -> within(diagnostic, node.start(), body.start()))
+                .toList();
+            JavaMethodOverrides.SuperConstructors constructors = request.touches(node.start(), body.start())
+                || !fixed.isEmpty()
+                    ? JavaMethodOverrides.missingSuperConstructor(tree(), node, symbols(), context::checkActive)
+                    : null;
+            if (constructors != null) {
+                List<String> signatures = constructors.signatures();
+                for (int index = 0; index < signatures.size(); index++) {
+                    String title = signatures.size() == 1
+                        ? "Create constructor matching super"
+                        : "Create constructor matching super '" + signatures.get(index) + "'";
+                    CodeAction action = CodeAction.deferred(title, CREATE_CONSTRUCTOR + body.start() + ":" + index)
+                        .withDiagnostics(fixed);
+                    actions.add(index == 0 ? action.asPreferred() : action);
+                }
+            }
+        }
+
+        for (SyntaxNode child : node.children()) {
+            if (!(child instanceof SyntaxToken)) {
+                discoverSuperConstructors(child, request, diagnostics, actions);
+            }
+        }
+    }
+
+    private CodeAction resolveSuperConstructor(CodeAction action, String data) {
+        int separator = data.indexOf(':');
+        int start;
+        int index;
+        try {
+            start = Integer.parseInt(data.substring(0, Math.max(0, separator)));
+            index = Integer.parseInt(data.substring(separator + 1));
+        } catch (NumberFormatException exception) {
+            return action.asUnavailable("Unsupported action");
+        }
+
+        SyntaxNode target = classWithBodyAt(root(), start);
+        if (target == null)
+            return action.asUnavailable("The class declaration is no longer available");
+
+        var constructors = JavaMethodOverrides.missingSuperConstructor(tree(), target, symbols(),
+            context::checkActive);
+        if (constructors == null || index < 0 || index >= constructors.signatures().size())
+            return action.asUnavailable("The class no longer needs this constructor");
+
+        SyntaxNode body = Objects.requireNonNull(JavaSemanticAnalyzer.directChild(target,
+            JavaSyntaxKinds.CLASS_BODY.id()));
+        JavaMethodOverrides.Stubs stubs = constructors.generate(index);
+        String newline = snapshot.text().contains("\r\n") ? "\r\n" : "\n";
+        List<TextReplacement> replacements = new ArrayList<>();
+        stubs.imports().forEach(insertion -> replacements.add(insertAt(insertion.offset(),
+            insertion.text().replace("\n", newline))));
+        insertMethods(target, body, stubs.declarations(), newline, replacements);
+        return action.withEdit(WorkspaceEdit.builder(action.title())
+            .replace(snapshot, replacements.toArray(TextReplacement[]::new))
+            .build());
+    }
+
+    private @Nullable SyntaxNode classWithBodyAt(SyntaxNode node, int start) {
+        context.checkActive();
+        if (start < node.start() || start >= node.end())
+            return null;
+
+        if (JavaSyntaxKinds.CLASS_DECLARATION.equals(node.kind())) {
+            SyntaxNode body = JavaSemanticAnalyzer.directChild(node, JavaSyntaxKinds.CLASS_BODY.id());
+            if (body != null && body.start() == start)
+                return node;
+        }
+
+        for (SyntaxNode child : node.children()) {
+            if (!(child instanceof SyntaxToken)) {
+                SyntaxNode target = classWithBodyAt(child, start);
+                if (target != null)
+                    return target;
+            }
+        }
+
+        return null;
+    }
+
+    private CodeAction resolveImplementation(CodeAction action, String offset) {
+        int start;
+        try {
+            start = Integer.parseInt(offset);
+        } catch (NumberFormatException exception) {
+            return action.asUnavailable("Unsupported action");
+        }
+
+        SyntaxNode target = implementationTarget(root(), start);
+        if (target == null)
+            return action.asUnavailable("The type declaration is no longer available");
+
+        var implementation = JavaMethodOverrides.missingImplementation(tree(), target, symbols(), context::checkActive);
+        if (implementation == null)
+            return action.asUnavailable("No missing methods to implement");
+
+        SyntaxNode body = Objects.requireNonNull(JavaMethodOverrides.implementationBody(target));
+        JavaMethodOverrides.Stubs stubs = implementation.generate();
+        String newline = snapshot.text().contains("\r\n") ? "\r\n" : "\n";
+        List<TextReplacement> replacements = new ArrayList<>();
+        stubs.imports().forEach(insertion -> replacements.add(insertAt(insertion.offset(),
+            insertion.text().replace("\n", newline))));
+        insertMethods(target, body, stubs.declarations(), newline, replacements);
+        return action.withEdit(WorkspaceEdit.builder(action.title())
+            .replace(snapshot, replacements.toArray(TextReplacement[]::new))
+            .build());
+    }
+
+    private @Nullable SyntaxNode implementationTarget(SyntaxNode node, int start) {
+        context.checkActive();
+        if (start < node.start() || start >= node.end())
+            return null;
+
+        SyntaxNode body = JavaMethodOverrides.implementationBody(node);
+        if (body != null && body.start() == start)
+            return node;
+
+        for (SyntaxNode child : node.children()) {
+            if (!(child instanceof SyntaxToken)) {
+                SyntaxNode target = implementationTarget(child, start);
+                if (target != null)
+                    return target;
+            }
+        }
+
+        return null;
+    }
+
+    private void insertMethods(
+        SyntaxNode target,
+        SyntaxNode body,
+        List<String> methods,
+        String newline,
+        List<TextReplacement> replacements
+    ) {
+        String text = snapshot.text();
+        int close = Objects.requireNonNull(JavaSemanticAnalyzer.directChild(body,
+            JavaSyntaxKinds.tokenKind(JavaTokenType.CLOSE_BRACE).id())).start();
+        int lineStart = text.lastIndexOf('\n', close - 1) + 1;
+        boolean standalone = text.substring(lineStart, close).isBlank();
+        int start = standalone ? lineStart : close;
+        while (!standalone && start > lineStart && Character.isWhitespace(text.charAt(start - 1))) {
+            start--;
+        }
+
+        String baseIndent = standalone ? text.substring(lineStart, close) : lineIndent(text, target.start());
+        String indent = body.children().stream().filter(child -> !(child instanceof SyntaxToken))
+            .map(child -> lineIndent(text, child.start()))
+            .filter(candidate -> candidate.startsWith(baseIndent) && candidate.length() > baseIndent.length())
+            .findFirst().orElse(baseIndent + (baseIndent.contains("\t") ? "\t" : "    "));
+        String step = indent.substring(baseIndent.length());
+        int openEnd = Objects.requireNonNull(JavaSemanticAnalyzer.directChild(body,
+            JavaSyntaxKinds.tokenKind(JavaTokenType.OPEN_BRACE).id())).end();
+        boolean hasContent = !text.substring(openEnd, start).isBlank();
+        String prefix = standalone ? "" : newline;
+        if (hasContent && (!standalone || !text.substring(text.lastIndexOf('\n', start - 2) + 1, start).isBlank())) {
+            prefix += newline;
+        }
+
+        if (JavaSyntaxKinds.ENUM_BODY.id().equals(body.kind().id()) && JavaSemanticAnalyzer.directChild(body,
+            JavaSyntaxKinds.tokenKind(JavaTokenType.SEMICOLON).id()) == null) {
+            int delimiter = lastSignificantEnd(body, close);
+            if (delimiter == start) {
+                prefix = ";" + prefix;
+            } else {
+                replacements.add(insertAt(delimiter, ";"));
+            }
+
+            if (!hasContent) {
+                prefix += newline;
+            }
+        }
+
+        String rendered = methods.stream().map(method -> method.lines()
+            .map(line -> line.isBlank() ? "" : indent + line.replace("\t", step))
+            .collect(Collectors.joining(newline)))
+            .collect(Collectors.joining(newline + newline));
+        replacements.add(new TextReplacement(new TextRange(start, standalone ? start : close),
+            prefix + rendered + newline + (standalone ? "" : baseIndent)));
+    }
+
+    private int lastSignificantEnd(SyntaxNode node, int before) {
+        context.checkActive();
+        if (node.start() >= before)
+            return -1;
+
+        if (node instanceof SyntaxToken token)
+            return JavaSemanticAnalyzer.isTriviaToken(token) ? -1 : token.end();
+
+        for (SyntaxNode child : node.children().reversed()) {
+            int end = lastSignificantEnd(child, before);
+            if (end >= 0)
+                return end;
+        }
+
+        return -1;
+    }
+
+    private static String lineIndent(String text, int offset) {
+        int start = text.lastIndexOf('\n', offset - 1) + 1;
+        int end = start;
+        while (end < text.length() && (text.charAt(end) == ' ' || text.charAt(end) == '\t')) {
+            end++;
+        }
+
+        return text.substring(start, end);
     }
 
     private void discoverImportRemovals(
@@ -168,22 +575,23 @@ public final class JavaCodeActions {
         List<TextEditorDiagnostic> diagnostics,
         List<CodeAction> actions
     ) {
-        Map<String, Boolean> touched = new LinkedHashMap<>();
+        Map<String, List<Reference>> touched = new LinkedHashMap<>();
         for (Reference reference : names().references()) {
             if (request.touches(reference.start(), reference.end()) || diagnostics.stream()
                 .filter(diagnostic -> UNRESOLVED_CODES.contains(diagnostic.code()))
                 .anyMatch(diagnostic -> diagnostic.location().range().start <= reference.start()
                     && reference.end() <= diagnostic.location().range().end)) {
-                touched.merge(reference.name(), reference.annotation(), Boolean::logicalAnd);
+                touched.computeIfAbsent(reference.name(), _ -> new ArrayList<>()).add(reference);
             }
         }
 
-        for (Map.Entry<String, Boolean> reference : touched.entrySet()) {
+        for (Map.Entry<String, List<Reference>> entry : touched.entrySet()) {
             context.checkActive();
-            String name = reference.getKey();
-            boolean annotation = reference.getValue();
-            Candidates candidates = candidates(name, annotation);
-            if (candidates == null || candidates.names().isEmpty())
+            String name = entry.getKey();
+            List<Reference> references = entry.getValue();
+            boolean annotation = references.stream().allMatch(Reference::annotation);
+            Candidates candidates = candidates(name, annotation, references);
+            if (candidates == null)
                 continue;
 
             List<TextEditorDiagnostic> fixed = diagnostics.stream()
@@ -242,14 +650,15 @@ public final class JavaCodeActions {
         boolean annotation = encoded.startsWith("@");
         String qualifiedName = annotation ? encoded.substring(1) : encoded;
         String name = qualifiedName.substring(qualifiedName.lastIndexOf('.') + 1);
-        boolean referenced = names().references().stream()
-            .anyMatch(reference -> reference.name().equals(name) && (!annotation || reference.annotation()));
-        Candidates candidates = referenced ? candidates(name, annotation) : null;
+        List<Reference> references = names().references().stream()
+            .filter(reference -> reference.name().equals(name) && (!annotation || reference.annotation())).toList();
+        Candidates candidates = references.isEmpty() ? null : candidates(name, annotation, references);
         if (candidates == null || !candidates.names().equals(List.of(qualifiedName)) || !candidates.accessible())
             return action.asUnavailable("'" + name + "' no longer needs this import");
 
         return action.withEdit(WorkspaceEdit.builder(action.title())
-            .replace(snapshot, insertion(qualifiedName))
+            .replace(snapshot, JavaImports.insertType(snapshot.text(), root(), JavaImports.imports(root()),
+                qualifiedName))
             .build());
     }
 
@@ -257,7 +666,7 @@ public final class JavaCodeActions {
      * Finds the types an import could make {@code name} refer to, or {@code null} when the name may already refer
      * to something in this file, so that adding an import is not provably a fix.
      */
-    private @Nullable Candidates candidates(String name, boolean annotation) {
+    private @Nullable Candidates candidates(String name, boolean annotation, List<Reference> references) {
         if (names().declared().contains(name))
             return null;
 
@@ -272,9 +681,6 @@ public final class JavaCodeActions {
         boolean nestedOrField = named.stream().anyMatch(symbol -> symbol.kind() == JavaSymbolKind.FIELD
             || symbol.kind() instanceof JavaSymbolKind kind && TYPE_KINDS.contains(kind) && !symbol.isTopLevel());
         if (isType(index, "java.lang." + name) || isType(index, qualify(names().packageName(), name)))
-            return null;
-
-        if (nestedOrField && names().inherits())
             return null;
 
         for (JavaImports.ImportDeclaration declaration : imports) {
@@ -309,11 +715,14 @@ public final class JavaCodeActions {
             String qualifiedName = symbol.qualifiedName();
             if (qualifiedName == null || qualifiedName.indexOf('.') < 0 || qualifiedName.indexOf('$') >= 0
                 || !qualifiedName.substring(qualifiedName.lastIndexOf('.') + 1).equals(name)
-                || JdkPackages.hidden(qualifiedName.substring(0, qualifiedName.lastIndexOf('.'))))
+                || JavaImports.hiddenJdkPackage(qualifiedName.substring(0, qualifiedName.lastIndexOf('.'))))
                 continue;
 
             types.merge(qualifiedName, symbol, (first, second) -> accessible(first) ? first : second);
         }
+
+        if (types.isEmpty() || names().inherits() && references.stream().allMatch(this::resolves))
+            return null;
 
         List<String> accessible = types.entrySet().stream()
             .filter(type -> accessible(type.getValue()))
@@ -329,81 +738,24 @@ public final class JavaCodeActions {
         return symbol.descriptor() != null && "public".equals(symbol.descriptor().metadata().visibility());
     }
 
-    /**
-     * Packages of the JDK's system modules that no module exports to all code.
-     */
-    private static final class JdkPackages {
-        private static final Set<String> HIDDEN = hiddenPackages();
+    private boolean resolves(Reference reference) {
+        JavaRuleContext rules = resolution();
+        return rules.resolvedSymbol(reference.node()).isPresent()
+            || !reference.name().equals(rules.resolveQualifiedTypeName(reference.name(), reference.node()));
+    }
 
-        private static boolean hidden(String packageName) {
-            return HIDDEN.contains(packageName);
+    private JavaRuleContext resolution() {
+        if (resolution == null) {
+            var model = JavaSemanticAnalyzer.analyzeFacts(tree(), symbols(), context::checkActive);
+            resolution = new JavaRuleContext(snapshot.uri(), snapshot.text(), model, symbols(), context::checkActive);
         }
 
-        private static Set<String> hiddenPackages() {
-            Set<String> packages = new HashSet<>();
-            Set<String> exported = new HashSet<>();
-            for (ModuleReference module : ModuleFinder.ofSystem().findAll()) {
-                packages.addAll(module.descriptor().packages());
-                module.descriptor().exports().stream()
-                    .filter(export -> !export.isQualified())
-                    .forEach(export -> exported.add(export.source()));
-            }
-
-            packages.removeAll(exported);
-            return Set.copyOf(packages);
-        }
+        return resolution;
     }
 
     private static boolean isType(JavaSymbolIndex index, String qualifiedName) {
         return index.lookupQualifiedName(qualifiedName).stream()
             .anyMatch(symbol -> symbol.kind() instanceof JavaSymbolKind kind && TYPE_KINDS.contains(kind));
-    }
-
-    private TextReplacement insertion(String qualifiedName) {
-        String text = snapshot.text();
-        String newline = text.contains("\r\n") ? "\r\n" : "\n";
-        String statement = "import " + qualifiedName + ";";
-        List<JavaImports.ImportDeclaration> imports = JavaImports.imports(root());
-        List<JavaImports.ImportDeclaration> plain = imports.stream()
-            .filter(declaration -> !declaration.isStatic()).toList();
-        for (JavaImports.ImportDeclaration declaration : plain) {
-            if (declaration.target().compareTo(qualifiedName) > 0)
-                return before(text, declaration.start(), statement, newline);
-        }
-
-        if (!plain.isEmpty())
-            return insertAt(afterTrailingComment(text, plain.getLast().end()), newline + statement);
-
-        if (!imports.isEmpty())
-            return before(text, imports.getFirst().start(), statement, newline);
-
-        int packageEnd = names().packageEnd();
-        if (packageEnd >= 0)
-            return insertAt(packageEnd, newline + newline + statement);
-
-        int first = names().firstDeclaration();
-        int lineStart = text.lastIndexOf('\n', first - 1) + 1;
-        return text.substring(lineStart, first).isBlank()
-            ? insertAt(lineStart, statement + newline + newline)
-            : insertAt(first, statement + " ");
-    }
-
-    private static int afterTrailingComment(String text, int end) {
-        int newline = text.indexOf('\n', end);
-        int lineEnd = newline < 0
-            ? text.length()
-            : newline > 0 && text.charAt(newline - 1) == '\r'
-                ? newline - 1
-                : newline;
-        String rest = text.substring(end, lineEnd).strip();
-        return rest.isEmpty() || rest.startsWith("//") ? lineEnd : end;
-    }
-
-    private static TextReplacement before(String text, int start, String statement, String newline) {
-        int lineStart = text.lastIndexOf('\n', start - 1) + 1;
-        return text.substring(lineStart, start).isBlank()
-            ? insertAt(lineStart, statement + newline)
-            : insertAt(start, statement + " ");
     }
 
     private static TextReplacement insertAt(int offset, String text) {
@@ -463,8 +815,12 @@ public final class JavaCodeActions {
     }
 
     private static boolean within(TextEditorDiagnostic diagnostic, JavaImports.ImportDeclaration declaration) {
+        return within(diagnostic, declaration.start(), declaration.end());
+    }
+
+    private static boolean within(TextEditorDiagnostic diagnostic, int start, int end) {
         TextRange range = diagnostic.location().range();
-        return range.start >= declaration.start() && range.end <= declaration.end();
+        return range.start >= start && range.end <= end;
     }
 
     private static String listed(List<String> candidates) {
@@ -479,16 +835,20 @@ public final class JavaCodeActions {
     }
 
     private SyntaxNode root() {
-        if (root == null) {
-            root = JavaSyntaxParser.parse(Objects.requireNonNull(snapshot), context::checkActive).root();
+        return tree().root();
+    }
+
+    private SyntaxTree tree() {
+        if (tree == null) {
+            tree = JavaSyntaxParser.parse(Objects.requireNonNull(snapshot), context::checkActive);
         }
 
-        return root;
+        return tree;
     }
 
     private JavaSymbolIndex symbols() {
         if (symbols == null) {
-            symbols = capture.apply(context).symbols();
+            symbols = capture.apply(context);
         }
 
         return symbols;
@@ -509,7 +869,7 @@ public final class JavaCodeActions {
      * A simple name used where an import could make it refer to a type: the first identifier of a type reference,
      * the qualifier of a member access or method reference, or the name of an annotation.
      */
-    private record Reference(String name, int start, int end, boolean annotation) {
+    private record Reference(String name, int start, int end, boolean annotation, SyntaxNode node) {
     }
 
     /**
@@ -520,22 +880,16 @@ public final class JavaCodeActions {
         List<Reference> references,
         Set<String> declared,
         boolean inherits,
-        String packageName,
-        int packageEnd,
-        int firstDeclaration
+        String packageName
     ) {
         private static Names collect(SyntaxNode root, Runnable check) {
             List<Reference> references = new ArrayList<>();
             Set<String> declared = new HashSet<>();
             boolean inherits = false;
             String packageName = "";
-            int packageEnd = -1;
-            int firstDeclaration = -1;
-            int documentation = -1;
             List<SyntaxToken> tokens = new ArrayList<>();
             for (SyntaxNode child : root.children()) {
                 if (child.kind().id().equals("JAVA_PACKAGE_DECLARATION")) {
-                    packageEnd = child.end();
                     packageName = packageName(child);
                 }
             }
@@ -554,13 +908,6 @@ public final class JavaCodeActions {
 
                 inherits |= INHERITING.contains(kind);
                 if (node instanceof SyntaxToken token) {
-                    if (firstDeclaration < 0 && kind.equals("JAVA_TOKEN_JAVADOC_COMMENT")) {
-                        documentation = token.start();
-                    } else if (firstDeclaration < 0 && !kind.equals("JAVA_TOKEN_WHITESPACE")
-                        && !kind.endsWith("_COMMENT") && !kind.equals("JAVA_TOKEN_EOF")) {
-                        firstDeclaration = documentation >= 0 ? documentation : token.start();
-                    }
-
                     tokens.add(token);
                     continue;
                 }
@@ -579,13 +926,13 @@ public final class JavaCodeActions {
                 switch (parentKind) {
                     case TYPE_REFERENCE -> {
                         if (firstIdentifier(parent) == token) {
-                            references.add(new Reference(name, token.start(), token.end(), false));
+                            references.add(new Reference(name, token.start(), token.end(), false, parent));
                         }
                     }
 
                     case NAME_EXPRESSION -> {
                         if (qualifier(tokens, index)) {
-                            references.add(new Reference(name, token.start(), token.end(), false));
+                            references.add(new Reference(name, token.start(), token.end(), false, parent));
                         }
                     }
 
@@ -594,7 +941,7 @@ public final class JavaCodeActions {
                             declared.add(name);
                         } else if (firstIdentifier(parent) == token && significant(tokens, index, 1)
                             .filter(next -> next.kind().id().equals("JAVA_TOKEN_DOT")).isEmpty()) {
-                            references.add(new Reference(name, token.start(), token.end(), true));
+                            references.add(new Reference(name, token.start(), token.end(), true, parent));
                         }
                     }
 
@@ -606,8 +953,7 @@ public final class JavaCodeActions {
             }
 
             check.run();
-            return new Names(List.copyOf(references), Set.copyOf(declared), inherits, packageName, packageEnd,
-                firstDeclaration < 0 ? 0 : firstDeclaration);
+            return new Names(List.copyOf(references), Set.copyOf(declared), inherits, packageName);
         }
 
         private static @Nullable SyntaxNode firstIdentifier(SyntaxNode node) {

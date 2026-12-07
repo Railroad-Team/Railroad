@@ -1,0 +1,80 @@
+.alert-overlay,
+.alert-card {
+    -fx-background-color: -color-bg-default;
+}
+
+.alert-card {
+    -fx-min-width: 26em;
+    -fx-padding: 18px;
+    -fx-spacing: 14px;
+}
+
+.alert-header {
+    -fx-spacing: 10px;
+    -fx-padding: 0 0 11px 0;
+    -fx-border-width: 0 0 1px 0;
+    -fx-border-color: -color-border-subtle;
+}
+
+.alert-card.alert-info {
+    -alert-accent-fg: -color-accent-fg;
+    -alert-accent-subtle: -color-accent-subtle;
+    -alert-accent-muted: -color-accent-muted;
+}
+
+.alert-card.alert-success {
+    -alert-accent-fg: -color-success-fg;
+    -alert-accent-subtle: -color-success-subtle;
+    -alert-accent-muted: -color-success-muted;
+}
+
+.alert-card.alert-warning {
+    -alert-accent-fg: -color-warning-fg;
+    -alert-accent-subtle: -color-warning-subtle;
+    -alert-accent-muted: -color-warning-muted;
+}
+
+.alert-card.alert-error {
+    -alert-accent-fg: -color-danger-fg;
+    -alert-accent-subtle: -color-danger-subtle;
+    -alert-accent-muted: -color-danger-muted;
+}
+
+.alert-icon-wrap {
+    -fx-min-width: 32px;
+    -fx-min-height: 32px;
+    -fx-max-width: 32px;
+    -fx-max-height: 32px;
+    -fx-background-color: -alert-accent-subtle;
+    -fx-background-radius: 16px;
+    -fx-border-color: -alert-accent-muted;
+    -fx-border-radius: 16px;
+}
+
+.alert-icon {
+    -mfx-color: -alert-accent-fg;
+}
+
+.alert-title {
+    -fx-text-fill: -color-fg-default;
+    -fx-font-size: 1.35em;
+    -fx-font-weight: bold;
+}
+
+.alert-content {
+    -fx-text-fill: -color-fg-default;
+}
+
+.alert-message {
+    -fx-max-width: 50em;
+}
+
+.alert-message > Text {
+    -fx-fill: -color-fg-default;
+}
+
+.alert-buttons {
+    -fx-padding: 10px 0 0 0;
+    -fx-border-width: 1px 0 0 0;
+    -fx-border-color: -color-border-subtle;
+}

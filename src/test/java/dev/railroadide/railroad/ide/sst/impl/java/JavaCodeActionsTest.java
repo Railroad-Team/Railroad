@@ -4,6 +4,7 @@ import dev.railroadide.railroad.ide.diagnostics.DiagnosticOrigin;
 import dev.railroadide.railroad.ide.diagnostics.DiagnosticSeverity;
 import dev.railroadide.railroad.ide.diagnostics.EditorDiagnostic.TextEditorDiagnostic;
 import dev.railroadide.railroad.ide.diagnostics.JavaDiagnosticsProvider;
+import dev.railroadide.railroad.ide.diagnostics.rules.java.JavaSemanticRules;
 import dev.railroadide.railroad.ide.language.LanguageSupports;
 import dev.railroadide.railroad.ide.sst.document.api.*;
 import dev.railroadide.railroad.ide.sst.edit.api.WorkspaceChange;
@@ -19,7 +20,10 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import javax.tools.ToolProvider;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.CancellationException;
@@ -45,6 +49,347 @@ public class JavaCodeActionsTest {
     @AfterAll
     public static void closeServices() {
         services.close();
+    }
+
+    @Test
+    public void offersNumericAndReferenceCastsForReportedAssignments() {
+        String file = "p/Example.java";
+        source(file, """
+            package p;
+            class Example {
+                void use(long count, Object value) {
+                    int size = /* keep */ count + 1;
+                    String name;
+                    name = value;
+                }
+            }
+            """);
+        List<TextEditorDiagnostic> diagnostics = incompatibleAssignments(file);
+        assertEquals(2, diagnostics.size());
+        for (TextEditorDiagnostic diagnostic : diagnostics) {
+            TextRange range = diagnostic.location().range();
+            CodeAction action = single(actions(file, new CodeActionRequest(range, List.of(diagnostic))));
+            String fixed = applied(file, resolve(file, action));
+            switch (action.title()) {
+                case "Cast to int" -> assertTrue(fixed.contains("int size = /* keep */ (int) (count + 1);"), fixed);
+                case "Cast to String" -> assertTrue(fixed.contains("name = (String) value;"), fixed);
+                default -> fail(action.title());
+            }
+
+            assertEquals(List.of(diagnostic), action.diagnostics());
+        }
+    }
+
+    @Test
+    public void skipsImpossibleCastsAndRejectsAnActionFromAnOlderRevision() {
+        String file = "p/Example.java";
+        source(file, """
+            package p;
+            class Example {
+                void use(long count, String text) {
+                    boolean flag = count;
+                    Integer boxed = text;
+                    int size = count;
+                }
+            }
+            """);
+        List<TextEditorDiagnostic> diagnostics = incompatibleAssignments(file);
+        assertEquals(3, diagnostics.size());
+        List<CodeAction> fixes = diagnostics.stream().flatMap(diagnostic -> actions(file,
+            new CodeActionRequest(diagnostic.location().range(), List.of(diagnostic))).stream()).toList();
+        CodeAction cast = single(fixes);
+        assertEquals("Cast to int", cast.title());
+        overlay(file, text(file).replace("int size", "long size"));
+        assertFalse(resolve(file, cast).available());
+    }
+
+    private List<TextEditorDiagnostic> incompatibleAssignments(String file) {
+        return new JavaDiagnosticsProvider(null, null, services::capture).compute(context(file)).value().stream()
+            .filter(diagnostic -> JavaSemanticRules.INCOMPATIBLE_ASSIGNMENT.id().equals(diagnostic.code()))
+            .toList();
+    }
+
+    @Test
+    public void reportsMissingMethodsAndImplementsThemFromTheCapturedWorkspace() {
+        source("p/Contract.java", """
+            package p;
+            interface Contract<T> {
+                void accept(T value);
+                default boolean ready() { return true; }
+            }
+            """);
+        overlay("p/Contract.java", text("p/Contract.java").replace("void accept", "boolean accept"));
+        source("p/Parent.java", """
+            package p;
+            abstract class Parent<T> {
+                protected abstract T read(int... offsets) throws java.io.IOException;
+                public abstract void close();
+            }
+            """);
+        String file = "p/Child.java";
+        source(file, """
+            package p;
+
+            class Child extends Parent<String> implements Contract<String> {
+                @Override
+                public void close() {}
+            }
+            """);
+
+        TextEditorDiagnostic diagnostic = missingImplementations(file).getFirst();
+        assertEquals(DiagnosticSeverity.ERROR, diagnostic.kind());
+        assertEquals("Child", text(file).substring(diagnostic.location().range().start,
+            diagnostic.location().range().end));
+        assertEquals("'Child' must implement the inherited methods read, accept", diagnostic.message());
+        CodeAction action = single(actions(file, new CodeActionRequest(new TextRange(0, 0), List.of(diagnostic))));
+        assertEquals("Implement missing methods", action.title());
+        assertTrue(action.preferred());
+        assertEquals(List.of(diagnostic), action.diagnostics());
+        assertNull(action.edit());
+
+        String fixed = applied(file, resolve(file, action));
+        assertEquals("""
+            package p;
+
+            import java.io.IOException;
+
+            class Child extends Parent<String> implements Contract<String> {
+                @Override
+                public void close() {}
+
+                @Override
+                protected String read(int... offsets) throws IOException {
+                    return null;
+                }
+
+                @Override
+                public boolean accept(String value) {
+                    return false;
+                }
+            }
+            """, fixed);
+        overlay(file, fixed);
+        assertTrue(missingImplementations(file).isEmpty());
+        assertTrue(actionsAt(file, "Child").isEmpty());
+        assertFalse(resolve(file, action).available());
+    }
+
+    @Test
+    public void reportsAMissingDefaultSuperConstructorAndCreatesAMatchingConstructor() {
+        source("p/Parent.java", """
+            package p;
+            public class Parent<T> {
+                protected Parent(T value, java.util.List<String> names) throws java.io.IOException {}
+            }
+            """);
+        String file = "p/Child.java";
+        source(file, """
+            package p;
+
+            class Child extends Parent<Integer> {
+            }
+            """);
+
+        TextEditorDiagnostic diagnostic = single(missingSuperConstructors(file));
+        assertEquals(DiagnosticSeverity.ERROR, diagnostic.kind());
+        assertEquals("Child", text(file).substring(diagnostic.location().range().start,
+            diagnostic.location().range().end));
+        assertEquals("There is no default constructor available in 'Parent'", diagnostic.message());
+        CodeAction action = single(actions(file, new CodeActionRequest(new TextRange(0, 0), List.of(diagnostic))));
+        assertEquals("Create constructor matching super", action.title());
+        assertTrue(action.preferred());
+        assertEquals(List.of(diagnostic), action.diagnostics());
+
+        String fixed = applied(file, resolve(file, action));
+        assertEquals("""
+            package p;
+
+            import java.io.IOException;
+            import java.util.List;
+
+            class Child extends Parent<Integer> {
+                protected Child(Integer value, List<String> names) throws IOException {
+                    super(value, names);
+                }
+            }
+            """, fixed);
+        overlay(file, fixed);
+        assertTrue(missingSuperConstructors(file).isEmpty());
+        assertTrue(actionsAt(file, "Child").isEmpty());
+        assertFalse(resolve(file, action).available());
+    }
+
+    @Test
+    public void reportsConstructorsWithoutAnExplicitCallOnlyWhenTheImplicitOneCannotResolve() {
+        String file = "p/Types.java";
+        source(file, """
+            package p;
+            class Base { Base(int x) {} }
+            class Calls extends Base { Calls() { super(1); } }
+            class Delegates extends Base { Delegates() { this(2); } Delegates(int y) { super(y); } }
+            class Forgets extends Base { Forgets(String s) { s.length(); } }
+            abstract class Abstract extends Base {}
+            class Plain extends Object {}
+            class Defaulted extends Implicit {}
+            class Implicit {}
+            class Spread extends Varargs {}
+            class Varargs { Varargs(String... names) {} }
+            class Nested extends Hidden {}
+            class Hidden { private Hidden() {} Hidden(int x) {} }
+            interface Shape {}
+            class Implementing implements Shape {}
+            """);
+
+        List<String> sites = missingSuperConstructors(file).stream()
+            .map(diagnostic -> text(file).substring(diagnostic.location().range().start,
+                diagnostic.location().range().end) + "@" + diagnostic.location().range().start)
+            .toList();
+        assertEquals(List.of("Forgets@" + text(file).indexOf("Forgets(String"),
+            "Abstract@" + text(file).indexOf("Abstract extends")), sites);
+        assertTrue(actionsAt(file, "Forgets(String").isEmpty(), "A class with constructors gets no new one");
+        assertEquals("Create constructor matching super", single(actionsAt(file, "Abstract extends")).title());
+    }
+
+    @Test
+    public void offersEveryAccessibleConstructorOfALibrarySuperclass() {
+        String file = "p/Stream.java";
+        source(file, """
+            package p;
+
+            class Stream extends java.io.FileInputStream {
+            }
+            """);
+
+        TextEditorDiagnostic diagnostic = single(missingSuperConstructors(file));
+        assertEquals("There is no default constructor available in 'FileInputStream'", diagnostic.message());
+        List<CodeAction> actions = actionsAt(file, "Stream extends");
+        assertEquals(List.of("Create constructor matching super 'FileInputStream(File)'",
+            "Create constructor matching super 'FileInputStream(FileDescriptor)'",
+            "Create constructor matching super 'FileInputStream(String)'"),
+            actions.stream().map(CodeAction::title).sorted().toList());
+        assertEquals(1, actions.stream().filter(CodeAction::preferred).count());
+
+        CodeAction byName = actions.stream().filter(action -> action.title().endsWith("(String)'")).findFirst()
+            .orElseThrow();
+        String fixed = applied(file, resolve(file, byName));
+        assertTrue(fixed.contains("import java.io.FileNotFoundException;"), fixed);
+        assertTrue(fixed.matches("(?s).*public Stream\\(String \\w+\\) throws FileNotFoundException \\{\\n"
+            + "        super\\(\\w+\\);\\n    }.*"), fixed);
+        overlay(file, fixed);
+        assertTrue(missingSuperConstructors(file).isEmpty());
+    }
+
+    private List<TextEditorDiagnostic> missingSuperConstructors(String file) {
+        return new JavaDiagnosticsProvider(null, null, services::capture).compute(context(file)).value().stream()
+            .filter(diagnostic -> JavaSemanticRules.NO_DEFAULT_SUPER_CONSTRUCTOR.id().equals(diagnostic.code()))
+            .toList();
+    }
+
+    private static <T> T single(List<T> values) {
+        assertEquals(1, values.size(), values::toString);
+        return values.getFirst();
+    }
+
+    @Test
+    public void combinesCovariantMethodsAndKeepsCollidingTypeNamesUsable() {
+        String file = "p/Child.java";
+        source(file, """
+            package p;
+            interface First {
+                Number size() throws java.io.IOException;
+                java.util.Date created();
+            }
+            interface Second {
+                Integer size() throws InterruptedException;
+                java.sql.Date updated();
+            }
+            class Child implements First, Second {}
+            """);
+
+        String fixed = applied(file, resolve(file, single(actionsAt(file, "Child"))));
+        assertTrue(fixed.contains("import java.util.Date;"), fixed);
+        assertFalse(fixed.contains("import java.sql.Date;"), fixed);
+        assertTrue(fixed.contains("public Integer size() {"), fixed);
+        assertTrue(fixed.contains("public Date created() {"), fixed);
+        assertTrue(fixed.contains("public java.sql.Date updated() {"), fixed);
+        assertEquals(3, fixed.lines().filter(line -> line.strip().equals("@Override")).count());
+        overlay(file, fixed);
+        assertTrue(missingImplementations(file).isEmpty());
+    }
+
+    @Test
+    public void respectsInheritedImplementationsAndImplicitRecordMethods() {
+        String file = "p/Complete.java";
+        source(file, """
+            package p;
+            interface Base { void run(); }
+            interface DefaultRun extends Base { default void run() {} }
+            abstract class Parent implements Base { public void run() {} }
+            class FromParent extends Parent implements Base {}
+            class FromDefault implements Base, DefaultRun {}
+            abstract class Deferred implements Base {}
+            class Unresolved extends Missing implements Base {}
+            interface View { String name(); boolean equals(Object other); }
+            record Complete(String name) implements View {}
+            enum ConstantBodies implements Base { VALUE { public void run() {} } }
+            """);
+
+        assertTrue(missingImplementations(file).isEmpty());
+        for (String name : List.of("FromParent", "FromDefault", "Deferred", "Complete", "ConstantBodies")) {
+            assertTrue(actionsAt(file, name).isEmpty(), name);
+        }
+    }
+
+    @Test
+    public void implementsRawMethodsAndAnonymousClasses() {
+        String file = "Example.java";
+        source(file, """
+            import java.util.List;
+
+            interface Example<T> { <S> S first(List<T> values); }
+            class Raw implements Example {}
+            class Use {
+                Example<String> value = new Example<String>() {};
+                Example<Long> inferred = new Example<>() {};
+            }
+            """);
+
+        assertEquals(3, missingImplementations(file).size());
+        CodeAction raw = single(actionsAt(file, "Raw"));
+        CodeAction anonymous = single(actionsAt(file, "new Example"));
+        String rawFixed = applied(file, resolve(file, raw));
+        assertTrue(rawFixed.contains("public Object first(List values)"), rawFixed);
+        String anonymousFixed = applied(file, resolve(file, anonymous));
+        assertTrue(anonymousFixed.contains("public <S> S first(List<String> values)"), anonymousFixed);
+        CodeAction inferred = single(actionsAt(file, "new Example<>"));
+        String inferredFixed = applied(file, resolve(file, inferred));
+        assertTrue(inferredFixed.contains("public <S> S first(List<Long> values)"), inferredFixed);
+    }
+
+    @Test
+    public void implementsBinaryMethodsInTheSelectedNestedTypeWithWindowsLineEndings() {
+        String file = "Outer.java";
+        source(file, "class Outer {\r\n\tstatic class Inner implements Runnable {}\r\n}\r\n");
+        assertEquals(1, missingImplementations(file).size());
+        assertTrue(actionsAt(file, "Outer").isEmpty());
+        assertEquals("class Outer {\r\n\tstatic class Inner implements Runnable {\r\n"
+            + "\t\t@Override\r\n\t\tpublic void run() {\r\n\r\n\t\t}\r\n\t}\r\n}\r\n",
+            applied(file, resolve(file, single(actionsAt(file, "Inner")))));
+    }
+
+    @Test
+    public void addsTheEnumConstantTerminatorBeforeImplementingMethods() {
+        String file = "Example.java";
+        source(file, "enum Example implements Runnable { FIRST, SECOND }\n");
+        assertEquals("""
+            enum Example implements Runnable { FIRST, SECOND;
+
+                @Override
+                public void run() {
+
+                }
+            }
+            """, applied(file, resolve(file, single(actionsAt(file, "Example")))));
     }
 
     @Test
@@ -164,6 +509,7 @@ public class JavaCodeActionsTest {
 
     @Test
     public void inheritedMemberTypesBlockImportsOfNestedNames() {
+        source("q/Entry.java", "package q; public class Entry<K, V> {}");
         source("p/A.java", """
             package p;
             class A extends java.util.HashMap<String, String> {
@@ -173,6 +519,39 @@ public class JavaCodeActionsTest {
             """);
         assertEquals(List.of(), actionsAt("p/A.java", "Entry<"));
         assertEquals("Import 'java.util.ArrayList'", single(actionsAt("p/A.java", "ArrayList")).title());
+    }
+
+    @Test
+    public void importsMinecraftFluidsWhenOnlyAnUnrelatedNestedTypeSharesItsName() throws IOException {
+        Path library = Files.createDirectories(directory.resolve(root).resolve("dependency"));
+        Path source = library.resolve("Fluids.java");
+        Files.writeString(source, """
+            package net.minecraft.world.level.material;
+            public class Fluids { public static final Object WATER = new Object(); }
+            """);
+        Path classes = Files.createDirectory(library.resolve("classes"));
+        assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null, "-proc:none", "-d",
+            classes.toString(), source.toString()));
+        store().publishConfiguration(new WorkspaceConfigurationSnapshot(1, Set.of("main"), Map.of(
+            "module.main.sources", directory.resolve(root).toString(), "module.main.classpath", classes.toString())));
+        source("q/TagList.java", """
+            package q;
+            public class TagList { public static class Fluids {} }
+            """);
+        source("p/A.java", """
+            package p;
+            class Parent {}
+            class Tags extends q.TagList { Fluids tag; }
+            class A extends Parent {
+                Object fluid = Fluids.WATER;
+            }
+            """);
+
+        assertEquals(List.of(), actionsAt("p/A.java", "Fluids tag"));
+        CodeAction action = single(actionsAt("p/A.java", "Fluids.WATER"));
+        assertEquals("Import 'net.minecraft.world.level.material.Fluids'", action.title());
+        assertTrue(applied("p/A.java", resolve("p/A.java", action))
+            .startsWith("package p;\n\nimport net.minecraft.world.level.material.Fluids;\n"));
     }
 
     @Test
@@ -573,6 +952,27 @@ public class JavaCodeActionsTest {
     }
 
     @Test
+    public void anIndexedTypeMissingItsImportReportsAnErrorThatTheQuickFixClears() {
+        source("q/Fluids.java", "package q; public class Fluids {}");
+        source("p/Local.java", "package p; class Local {}");
+        String file = "p/A.java";
+        source(file, "package p; class A { Fluids fluid; q.Fluids qualified; Local local; }");
+        List<TextEditorDiagnostic> errors = new JavaDiagnosticsProvider(null, null, services::capture)
+            .compute(context(file)).value().stream()
+            .filter(issue -> JavaSemanticRules.UNRESOLVED_TYPE.id().equals(issue.code()))
+            .toList();
+        assertEquals(1, errors.size(), errors::toString);
+        TextEditorDiagnostic diagnostic = errors.getFirst();
+        assertEquals(DiagnosticSeverity.ERROR, diagnostic.kind());
+        assertEquals("Cannot resolve type 'Fluids'", diagnostic.message());
+        CodeAction action = single(actions(file, new CodeActionRequest(new TextRange(0, 0), List.of(diagnostic))));
+        assertEquals("Import 'q.Fluids'", action.title());
+        overlay(file, applied(file, resolve(file, action)));
+        assertFalse(new JavaDiagnosticsProvider(null, null, services::capture).compute(context(file)).value().stream()
+            .anyMatch(issue -> JavaSemanticRules.UNRESOLVED_TYPE.id().equals(issue.code())));
+    }
+
+    @Test
     public void unresolvedTypeDiagnosticsOfferImportsAwayFromTheCaret() {
         source("p/A.java", """
             package p;
@@ -607,11 +1007,6 @@ public class JavaCodeActionsTest {
 
         int offset = text("p/A.java").indexOf("ArrayList") + 1;
         assertThrows(CancellationException.class, () -> actions.discover(CodeActionRequest.at(offset)));
-    }
-
-    private static CodeAction single(List<CodeAction> actions) {
-        assertEquals(1, actions.size(), actions::toString);
-        return actions.getFirst();
     }
 
     private List<CodeAction> actionsAt(String file, String marker) {
@@ -660,6 +1055,12 @@ public class JavaCodeActionsTest {
             .filter(diagnostic -> JavaCodeActions.UNUSED_IMPORT.equals(diagnostic.code()))
             .map(diagnostic -> text(file).substring(diagnostic.location().range().start,
                 diagnostic.location().range().end))
+            .toList();
+    }
+
+    private List<TextEditorDiagnostic> missingImplementations(String file) {
+        return new JavaDiagnosticsProvider(null, null, services::capture).compute(context(file)).value().stream()
+            .filter(diagnostic -> JavaSemanticRules.MISSING_METHOD_IMPLEMENTATIONS.id().equals(diagnostic.code()))
             .toList();
     }
 

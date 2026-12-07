@@ -1,6 +1,6 @@
 package dev.railroadide.railroad.ide;
 
-import dev.railroadide.railroad.ide.language.impl.JavaLanguageSupport;
+import dev.railroadide.railroad.ide.language.index.WorkspaceConfigurationParticipant;
 import dev.railroadide.railroad.ide.language.LanguageSupportRegistry;
 
 import dev.railroadide.railroad.Railroad;
@@ -20,6 +20,7 @@ import lombok.Getter;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
 import lombok.AccessLevel;
 import dev.railroadide.railroad.ide.language.index.ProjectLanguageIndexService;
 
@@ -53,6 +54,18 @@ public class DefaultIDEStateService implements IDEStateService {
         return documentSynchronizer != null && documentSynchronizer.covers(path);
     }
 
+    /**
+     * Completes after the current project's initial filesystem scan has published its documents, including
+     * closed files. Call on the editor UI thread.
+     *
+     * @return completion for the current session, failed if discovery is unavailable
+     */
+    public CompletableFuture<Void> initialDocumentScan() {
+        return documentSynchronizer == null
+            ? CompletableFuture.failedFuture(new IllegalStateException("Project file discovery is unavailable"))
+            : documentSynchronizer.initialScan().copy();
+    }
+
     private DefaultIDEStateService() {
         Railroad.EVENT_BUS.subscribe(ProjectEvent.class, event -> {
             if (event.isOpened()) {
@@ -81,9 +94,17 @@ public class DefaultIDEStateService implements IDEStateService {
             ProjectLanguageIndexService.Session previousSession = Services.PROJECT_LANGUAGE_INDEX_SERVICE
                 .session(currentProject);
             Services.PROJECT_LANGUAGE_INDEX_SERVICE.closeProject(previousSession);
-            JavaLanguageSupport.analysisContextProvider()
-                .closeSession(previousSession);
             if (currentProject != null) {
+                try {
+                    for (WorkspaceConfigurationParticipant participant : WorkspaceConfigurationParticipant
+                        .of(currentProject)) {
+                        participant.release(previousSession);
+                    }
+                } catch (RuntimeException exception) {
+                    Railroad.LOGGER.error("Unable to release workspace configuration state for the previous project",
+                        exception);
+                }
+
                 try {
                     LanguageSupportRegistry.runtime().closeProject(currentProject);
                 } catch (RuntimeException exception) {
@@ -148,7 +169,7 @@ public class DefaultIDEStateService implements IDEStateService {
                     documentSynchronizer = new ProjectDocumentSynchronizer(project.getPath(), documentStore,
                         documentIdentities,
                         id -> Services.EDITOR_TAB_MANAGER.hasOpenTextEditor(id),
-                        Platform::runLater);
+                        Platform::runLater, workspaceConfiguration::fileChanged);
                 } catch (IOException exception) {
                     Railroad.LOGGER.error("Unable to monitor workspace documents", exception);
                 }

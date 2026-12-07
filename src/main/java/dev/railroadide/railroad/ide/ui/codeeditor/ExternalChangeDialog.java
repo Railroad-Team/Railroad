@@ -1,5 +1,8 @@
 package dev.railroadide.railroad.ide.ui.codeeditor;
 
+import javafx.scene.Node;
+import java.nio.file.Path;
+import java.util.function.Supplier;
 import dev.railroadide.railroad.ui.RRButton;
 import dev.railroadide.railroad.ui.RRHBox;
 import dev.railroadide.railroad.ui.RRVBox;
@@ -34,20 +37,22 @@ public final class ExternalChangeDialog implements AutoCloseable {
     private final String editorStyle;
     private CodeArea mineArea;
     private CodeArea diskArea;
-    private String mine;
-    private String disk;
+    private Supplier<String> mine;
+    private Supplier<String> disk;
 
     /**
      * Creates the external-change dialog and its resolution actions.
      *
      * @param editor editor containing the local version of the file
+     * @param file changed file
+     * @param style inline style of the compared text
      * @param reload action that accepts the disk version
      * @param keepMine action that retains the editor version
      */
-    public ExternalChangeDialog(TextEditorPane editor, Runnable reload, Runnable keepMine) {
-        editorStyle = editor.getStyle();
+    public ExternalChangeDialog(Node editor, Path file, String style, Runnable reload, Runnable keepMine) {
+        editorStyle = style;
         var title = new LocalizedLabel("editor.external_change.title");
-        message = new LocalizedLabel("editor.external_change.message", editor.getFilePath());
+        message = new LocalizedLabel("editor.external_change.message", file);
         message.setWrapText(true);
 
         var reloadButton = new RRButton("editor.external_change.reload");
@@ -83,10 +88,10 @@ public final class ExternalChangeDialog implements AutoCloseable {
     /**
      * Replaces the editor and disk snapshots and refreshes any visible comparison.
      *
-     * @param mine current editor contents
-     * @param disk current contents read from disk
+     * @param mine supplies the text of the current editor contents when they are compared
+     * @param disk supplies the text of the current disk contents when they are compared
      */
-    public void update(String mine, String disk) {
+    public void update(Supplier<String> mine, Supplier<String> disk) {
         this.mine = mine;
         this.disk = disk;
         if (mineArea != null) {
@@ -133,11 +138,13 @@ public final class ExternalChangeDialog implements AutoCloseable {
     }
 
     private void updateComparison() {
-        mineArea.replaceText(mine);
-        diskArea.replaceText(disk);
+        String mineText = mine.get();
+        String diskText = disk.get();
+        mineArea.replaceText(mineText);
+        diskArea.replaceText(diskText);
         List<Edit> edits = new HistogramDiff().diff(RawTextComparator.DEFAULT,
-            new RawText(mine.getBytes(StandardCharsets.UTF_8)),
-            new RawText(disk.getBytes(StandardCharsets.UTF_8)));
+            new RawText(mineText.getBytes(StandardCharsets.UTF_8)),
+            new RawText(diskText.getBytes(StandardCharsets.UTF_8)));
         for (Edit edit : edits) {
             highlightLines(mineArea, edit.getBeginA(), edit.getEndA(), "git-diff-line-deletion");
             highlightLines(diskArea, edit.getBeginB(), edit.getEndB(), "git-diff-line-addition");

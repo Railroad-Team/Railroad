@@ -105,18 +105,10 @@ public final class EditorTab {
         TextEditorPane editor = view.activeEditor();
         this.findHost = new EditorFindHost(view.content());
         findHost.setEditor(editor);
-        if (editor != null) {
-            this.saveState.bind(editor.saveStateProperty());
-        }
-
+        bindSaveState(view.fileEditor());
         view.observeSourceEditor(current -> {
             findHost.setEditor(current);
-            this.saveState.unbind();
-            if (current != null) {
-                this.saveState.bind(current.saveStateProperty());
-            } else {
-                this.saveState.set(EditorSaveState.CLEAN);
-            }
+            bindSaveState(view.fileEditor());
         });
 
         this.dirty.bind(this.saveState.isNotEqualTo(EditorSaveState.CLEAN));
@@ -484,6 +476,15 @@ public final class EditorTab {
      */
     public void setPreview(boolean preview) {
         this.preview.set(preview);
+    }
+
+    private void bindSaveState(FileBackedEditor fileEditor) {
+        saveState.unbind();
+        if (fileEditor != null) {
+            saveState.bind(fileEditor.saveStateProperty());
+        } else {
+            saveState.set(EditorSaveState.CLEAN);
+        }
     }
 
     private void updateTabStateStyle(String styleClass, boolean enabled) {

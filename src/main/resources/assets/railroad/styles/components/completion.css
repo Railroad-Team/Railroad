@@ -60,11 +60,26 @@
     -fx-icon-color: -color-fg-muted;
 }
 
-.completion-method {
+.completion-static-badge {
+    -fx-alignment: center;
+    -fx-min-width: 10px;
+    -fx-min-height: 10px;
+    -fx-font-size: 8px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -color-fg-default;
+    -fx-background-color: -color-neutral-muted;
+    -fx-background-radius: 3px;
+    -fx-translate-x: 2px;
+    -fx-translate-y: 2px;
+}
+
+.completion-method,
+.completion-override {
     -fx-background-color: -color-accent-subtle;
 }
 
-.completion-method .ikonli-font-icon {
+.completion-method .ikonli-font-icon,
+.completion-override .ikonli-font-icon {
     -fx-icon-color: -color-accent-fg;
 }
 

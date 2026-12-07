@@ -33,9 +33,45 @@ public record JavaCompletionProvider(
     @Nullable Path filePath,
     Function<RequestContext, JavaWorkspaceAnalysis> analysis
 ) implements CompletionProvider {
+    /**
+     * Triggers member completion after a dot or method-reference separator, value and override completion when an
+     * identifier starts, type completion on a second unqualified identifier character, and lambda completion after
+     * an opening parenthesis or comma.
+     *
+     * @param linePrefix text on the same line before the inserted text
+     * @param insertedText newly inserted text
+     * @return whether this edit should request completion
+     */
     @Override
-    public boolean shouldTrigger(String insertedText) {
-        return insertedText.endsWith(".");
+    public boolean shouldTrigger(String linePrefix, String insertedText) {
+        if (insertedText.endsWith(".") || insertedText.endsWith("::")
+            || insertedText.equals(":") && linePrefix.endsWith(":")
+            || insertedText.equals("(") || insertedText.equals(","))
+            return true;
+
+        if (insertedText.equals(" ") || insertedText.equals("\t")) {
+            String beforeWhitespace = linePrefix.stripTrailing();
+            return beforeWhitespace.endsWith("(") || beforeWhitespace.endsWith(",");
+        }
+
+        if (insertedText.length() != 1 || !Character.isJavaIdentifierPart(insertedText.charAt(0)))
+            return false;
+
+        int previous = linePrefix.length() - 1;
+        if (startsIdentifierAfter(linePrefix, previous))
+            return Character.isJavaIdentifierStart(insertedText.charAt(0));
+
+        return previous >= 0 && Character.isJavaIdentifierStart(linePrefix.charAt(previous))
+            && startsIdentifierAfter(linePrefix, previous - 1);
+    }
+
+    private static boolean startsIdentifierAfter(String linePrefix, int offset) {
+        if (offset < 0)
+            return true;
+
+        char previous = linePrefix.charAt(offset);
+        return !Character.isJavaIdentifierPart(previous) && previous != '.' && previous != '@'
+            && !(previous == ':' && offset > 0 && linePrefix.charAt(offset - 1) == ':');
     }
 
     /**

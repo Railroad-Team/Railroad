@@ -452,6 +452,8 @@ public final class DocumentIdentityRegistry {
         if (key == null)
             return null;
 
+        idsByPath.keySet().stream().filter(registered -> !fileKeysByPath.containsKey(registered)).toList()
+            .forEach(this::refreshFileKey);
         for (Path registered : List.copyOf(pathsByFileKey.getOrDefault(key, Set.of()))) {
             if (Files.notExists(registered))
                 continue;

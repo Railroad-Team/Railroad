@@ -67,7 +67,8 @@ public final class CompletionPopupContent extends VBox {
 
     private static final class SuggestionCell extends ListCell<CompletionItem> {
         private final FontIcon icon = new FontIcon();
-        private final StackPane tile = new StackPane(icon);
+        private final Label staticBadge = label("S", "completion-static-badge");
+        private final StackPane tile = new StackPane(icon, staticBadge);
         private final Label name = label("", "completion-name");
         private final Label suffix = label("", "completion-suffix");
         private final Label detail = label("", "completion-detail");
@@ -77,12 +78,17 @@ public final class CompletionPopupContent extends VBox {
 
         private SuggestionCell() {
             setPrefWidth(0);
+            StackPane.setAlignment(staticBadge, Pos.BOTTOM_RIGHT);
             signature.setAlignment(Pos.CENTER_LEFT);
-            signature.setMinWidth(0);
             HBox.setHgrow(signature, Priority.ALWAYS);
+            name.setMinWidth(Region.USE_PREF_SIZE);
             suffix.setMinWidth(0);
             detail.setTextOverrun(OverrunStyle.LEADING_ELLIPSIS);
             detail.maxWidthProperty().bind(widthProperty().multiply(0.5));
+            // The detail keeps up to a third of the row so long parameter lists are truncated before it.
+            detail.minWidthProperty().bind(Bindings.createDoubleBinding(
+                () -> Math.min(detail.prefWidth(-1), getWidth() / 3), widthProperty(), detail.textProperty(),
+                detail.fontProperty()));
             row.getStyleClass().add("completion-row");
             row.setPrefWidth(Double.MAX_VALUE);
             row.setMinWidth(0);
@@ -102,17 +108,26 @@ public final class CompletionPopupContent extends VBox {
                 case METHOD -> FontAwesomeSolid.CODE;
                 case FIELD -> FontAwesomeSolid.TAG;
                 case TYPE -> FontAwesomeSolid.CUBE;
-                case TEXT -> FontAwesomeSolid.FONT;
+                case TEXT, KEYWORD -> FontAwesomeSolid.FONT;
+                case OVERRIDE -> FontAwesomeSolid.ARROW_UP;
+                case TEMPLATE -> FontAwesomeSolid.BOLT;
             });
 
             tile.getStyleClass().setAll("completion-symbol",
                 "completion-" + item.kind().name().toLowerCase(Locale.ROOT));
+            staticBadge.setVisible(item.staticMember());
+            staticBadge.setManaged(item.staticMember());
             name.setText(item.label());
             suffix.setText(item.suffix());
             detail.setText(item.detail());
             detail.setManaged(!item.detail().isEmpty());
             detail.setVisible(detail.isManaged());
             String description = item.displayText();
+            if (item.staticMember()) {
+                String key = "railroad.ide.completion.static_description";
+                description = L18n.hasTranslation(key) ? L18n.localize(key, description) : description + " (static)";
+            }
+
             fullSignature.setText(description);
             setAccessibleText(description);
             setTooltip(fullSignature);

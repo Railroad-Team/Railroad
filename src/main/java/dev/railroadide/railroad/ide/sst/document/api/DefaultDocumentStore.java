@@ -123,16 +123,16 @@ public final class DefaultDocumentStore implements DocumentStore {
         DocumentSnapshot overlay = expectedState == null ? null : expectedState.overlay();
         DocumentVersion latest = latestVersions.get(id);
         boolean relocatingBacking = overlay == null && backing != null
-            && backing.version().equals(savedSnapshot.version()) && hasSameContent(backing, savedSnapshot);
+            && backing.version().equals(savedSnapshot.version()) && backing.hasSameContent(savedSnapshot);
         if (!relocatingBacking && latest != null && (savedSnapshot.version().isBefore(latest)
             || expectedState == null && savedSnapshot.version().equals(latest)))
             throw new IllegalArgumentException("Save As cannot reuse an abandoned document revision.");
 
-        if (overlay != null && !hasSameContent(overlay, savedSnapshot))
+        if (overlay != null && !overlay.hasSameContent(savedSnapshot))
             throw new IllegalArgumentException("Saved content must match the editor overlay.");
 
         if (backing != null && savedSnapshot.version().equals(backing.version())
-            && !hasSameContent(backing, savedSnapshot))
+            && !backing.hasSameContent(savedSnapshot))
             throw new IllegalArgumentException("Content cannot change at the same backing version.");
 
         if (expectedState != null && expectedState.isStale()
@@ -246,14 +246,14 @@ public final class DefaultDocumentStore implements DocumentStore {
                     throw new IllegalArgumentException(
                         "Cannot publish a backing snapshot with an older version than the current backing snapshot.");
 
-                if (backing.version().equals(snapshot.version()) && !hasSameContent(backing, snapshot))
+                if (backing.version().equals(snapshot.version()) && !backing.hasSameContent(snapshot))
                     throw new IllegalArgumentException(
                         "A backing snapshot with the same version as the current backing must have the same content.");
             }
 
             OverlayState overlay = entry.overlay();
             if (overlay != null && overlay.snapshot().version().equals(snapshot.version())
-                && !hasSameContent(overlay.snapshot(), snapshot))
+                && !overlay.snapshot().hasSameContent(snapshot))
                 throw new IllegalArgumentException(
                     "Backing and overlay cannot have different content at the same document version.");
 
@@ -310,7 +310,7 @@ public final class DefaultDocumentStore implements DocumentStore {
                     "Cannot publish an overlay snapshot with an older version than the current overlay snapshot.");
 
             if (overlay != null && overlay.snapshot().version().equals(snapshot.version())
-                && !hasSameContent(overlay.snapshot(), snapshot))
+                && !overlay.snapshot().hasSameContent(snapshot))
                 throw new IllegalArgumentException(
                     "An overlay snapshot with the same version as the current overlay must have the same content.");
 
@@ -320,7 +320,7 @@ public final class DefaultDocumentStore implements DocumentStore {
                         "Cannot publish an initial overlay with an older version than the backing snapshot.");
             }
 
-            if (backing != null && snapshot.version().equals(backing.version()) && !hasSameContent(backing, snapshot))
+            if (backing != null && snapshot.version().equals(backing.version()) && !backing.hasSameContent(snapshot))
                 throw new IllegalArgumentException(
                     "Backing and overlay cannot have different content at the same document version.");
 
@@ -450,7 +450,7 @@ public final class DefaultDocumentStore implements DocumentStore {
         if (!savedSnapshot.version().equals(overlay.version()))
             throw new IllegalArgumentException("Saved snapshot must have the same version as the committed overlay.");
 
-        if (!hasSameContent(overlay, savedSnapshot))
+        if (!overlay.hasSameContent(savedSnapshot))
             throw new IllegalArgumentException("Saved snapshot must have the same content as the committed overlay.");
 
         replaceCommittedBacking(id, savedSnapshot);
@@ -591,7 +591,7 @@ public final class DefaultDocumentStore implements DocumentStore {
         if (!backing.version().equals(overlay.baseBackingVersion()))
             throw new IllegalStateException("Cannot remove a stale overlay as unchanged.");
 
-        if (!backing.version().equals(overlay.snapshot().version()) || !hasSameContent(backing, overlay.snapshot()))
+        if (!backing.version().equals(overlay.snapshot().version()) || !backing.hasSameContent(overlay.snapshot()))
             throw new IllegalStateException(
                 "Only an overlay with the same version and content as backing can be removed without a new revision.");
 
@@ -636,7 +636,7 @@ public final class DefaultDocumentStore implements DocumentStore {
             throw new IllegalArgumentException(
                 "Restored backing must have the same document ID as the overlay being discarded.");
 
-        if (!hasSameContent(backing, restoredBacking))
+        if (!backing.hasSameContent(restoredBacking))
             throw new IllegalArgumentException("Restored backing must have the same content as the current backing.");
 
         if (!backing.uri().equals(restoredBacking.uri())
@@ -699,15 +699,6 @@ public final class DefaultDocumentStore implements DocumentStore {
 
         this.configuration = configuration;
         workspaceChanged();
-    }
-
-    private static boolean hasSameContent(DocumentSnapshot backing, DocumentSnapshot restoredBacking) {
-        return switch (backing) {
-            case TextDocumentSnapshot text -> restoredBacking instanceof TextDocumentSnapshot restoredText
-                && text.text().equals(restoredText.text());
-            case BinaryDocumentSnapshot binary -> restoredBacking instanceof BinaryDocumentSnapshot restoredBinary
-                && binary.bytes().equals(restoredBinary.bytes());
-        };
     }
 
     private record Entry(

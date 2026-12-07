@@ -1,0 +1,8 @@
+.snbt-editor {
+    -fx-background-color: -color-bg-default;
+}
+
+.snbt-editor .snbt-editor-split {
+    -fx-background-insets: 0;
+    -fx-padding: 0;
+}

@@ -19,6 +19,8 @@ import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import dev.railroadide.railroad.ide.WorkspaceModes;
 import dev.railroadide.railroad.ide.language.LanguageSupports;
+import dev.railroadide.railroad.ide.projectexplorer.FileCreateType;
+import dev.railroadide.railroad.ide.projectexplorer.dialog.CreateFileDialog;
 import dev.railroadide.railroad.ide.sst.document.api.*;
 import dev.railroadide.railroad.ide.sst.provider.api.NavigationProvider;
 import dev.railroadide.railroad.ide.sst.provider.api.UsageQuery;
@@ -41,11 +43,16 @@ import dev.railroadide.railroad.plugin.spi.dto.Project;
 import dev.railroadide.railroad.plugin.spi.editor.TextSelection;
 import dev.railroadide.railroad.plugin.spi.events.ProjectEvent;
 import dev.railroadide.railroad.project.RailroadProject;
+import dev.railroadide.railroad.project.facet.detector.MavenFacetDetector;
 import dev.railroadide.railroad.theme.ThemeManager;
 import javafx.application.Platform;
 import javafx.scene.Group;
 import javafx.scene.Scene;
+import javafx.scene.control.Button;
+import javafx.scene.control.TextField;
 import javafx.scene.image.WritableImage;
+import javafx.stage.Stage;
+import javafx.stage.Window;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -70,6 +77,7 @@ public class EditorDefinitionNavigationTest {
     private RailroadProject project;
     private IDEPane pane;
     private NavigationEditor sourceEditor;
+    private Stage stage;
 
     @BeforeAll
     public static void startFx() throws Exception {
@@ -87,6 +95,11 @@ public class EditorDefinitionNavigationTest {
         if (hostServices.get(null) == null) {
             hostServices.set(null, new Railroad().getHostServices());
         }
+
+        onFx(() -> {
+            ThemeManager.init();
+            return null;
+        });
     }
 
     @BeforeEach
@@ -99,6 +112,7 @@ public class EditorDefinitionNavigationTest {
             }
 
             project = new RailroadProject(directory, "Definition navigation", new WritableImage(1, 1));
+            new MavenFacetDetector().detect(project).ifPresent(project.facetsProperty()::add);
             Services.IDE_STATE.setCurrentProject(project);
             return null;
         });
@@ -125,10 +139,106 @@ public class EditorDefinitionNavigationTest {
                     pane.getScene().setRoot(new Group());
                     pane.close();
                 }
+
+                if (stage != null) {
+                    stage.close();
+                }
             } finally {
                 Railroad.EVENT_BUS.publish(new ProjectEvent(project, ProjectEvent.EventType.CLOSED));
             }
 
+            return null;
+        });
+    }
+
+    @Test
+    public void createsAndFocusesJavaClassUnderTheClosestConfiguredSourceRoot() throws Exception {
+        Path root = directory.resolve("module/sources");
+        Path nested = root.resolve("production");
+        Path destination = Files.createDirectories(nested.resolve("demo/tools"));
+        Files.writeString(directory.resolve("pom.xml"), """
+            <project xmlns="http://maven.apache.org/POM/4.0.0">
+                <modelVersion>4.0.0</modelVersion>
+                <groupId>demo</groupId>
+                <artifactId>demo</artifactId>
+                <version>1</version>
+                <build>
+                    <sourceDirectory>module/sources</sourceDirectory>
+                    <testSourceDirectory>module/sources/production</testSourceDirectory>
+                </build>
+            </project>
+            """);
+        closeWorkspace();
+        openWorkspace();
+        onFx(() -> {
+            String sources = Services.IDE_STATE.getDocumentStore().orElseThrow().capture().configuration()
+                .settings().getOrDefault("module.:.sources", "");
+            assertTrue(sources.contains(nested.toRealPath() + ":generated=false"), sources);
+            createInDialog(destination, FileCreateType.JAVA_CLASS, "Created");
+            return null;
+        });
+
+        assertCreatedFileFocused(destination.resolve("Created.java"),
+            "package demo.tools;\n\npublic class Created {\n\n}\n");
+    }
+
+    @Test
+    public void createsJavaClassesUnderConventionalRootsAndInTheDefaultPackage() throws Exception {
+        Path root = Files.createDirectories(directory.resolve("src/test/java"));
+        Path destination = Files.createDirectories(root.resolve("demo"));
+        onFx(() -> {
+            createInDialog(root, FileCreateType.JAVA_CLASS, "Unpackaged");
+            createInDialog(destination, FileCreateType.JAVA_CLASS, "Packaged");
+            return null;
+        });
+
+        assertEquals("public class Unpackaged {\n\n}\n", Files.readString(root.resolve("Unpackaged.java")));
+        assertCreatedFileFocused(destination.resolve("Packaged.java"),
+            "package demo;\n\npublic class Packaged {\n\n}\n");
+    }
+
+    @Test
+    public void createsAndFocusesAnUntemplatedFile() throws Exception {
+        onFx(() -> {
+            createInDialog(directory, FileCreateType.FILE, "notes.txt");
+            return null;
+        });
+
+        Path file = directory.resolve("notes.txt");
+        assertCreatedFileFocused(file, "");
+    }
+
+    private void createInDialog(Path destination, FileCreateType type, String name) throws Exception {
+        if (stage == null) {
+            stage = new Stage();
+            stage.setScene(pane.getScene());
+            stage.show();
+        }
+
+        CreateFileDialog.open(stage, destination, type);
+        Stage dialog = Window.getWindows().stream().filter(Stage.class::isInstance).map(Stage.class::cast)
+            .filter(window -> window.getOwner() == stage && window.isShowing()).findFirst().orElseThrow();
+        try {
+            TextField input = (TextField) dialog.getScene().lookup(".create-file-name");
+            input.setText(name);
+            Button ok = (Button) dialog.getScene().lookup(".create-file-submit");
+            ok.fire();
+            assertFalse(dialog.isShowing());
+        } finally {
+            dialog.hide();
+        }
+    }
+
+    private void assertCreatedFileFocused(Path file, String expectedContent) throws Exception {
+        String text = Files.readString(file);
+        assertEquals(expectedContent, text);
+        onFx(() -> {
+            EditorTab tab = Services.EDITOR_TAB_MANAGER.activeTab().orElseThrow();
+            TextEditorPane editor = tab.view().activeEditor();
+            assertNotNull(editor);
+            assertEquals(file, editor.getFilePath());
+            assertEquals(text, editor.getText());
+            assertSame(editor, stage.getScene().getFocusOwner());
             return null;
         });
     }

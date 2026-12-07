@@ -19,7 +19,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.*;
-import java.util.List;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
@@ -503,5 +502,33 @@ public final class FileUtils {
 
             pane.getSelectionModel().select(terminalTab);
         });
+    }
+
+    /**
+     * Checks whether data starts with the gzip signature {@code 1F 8B}.
+     *
+     * @param data data to inspect, of which only the first two bytes are read
+     * @return true if the data begins with the gzip signature
+     */
+    public static boolean isGzipData(byte[] data) {
+        return data.length >= 2 && (data[0] & 0xFF) == 0x1F && (data[1] & 0xFF) == 0x8B;
+    }
+
+    /**
+     * Checks whether data starts with a zlib header that can be inflated without a preset dictionary: deflate
+     * compression, a window of at most 32 KiB and a valid header checksum. This accepts every header the JDK
+     * {@link java.util.zip.Deflater} writes, such as {@code 78 01}, {@code 78 5E}, {@code 78 9C} and {@code 78 DA}.
+     *
+     * @param data data to inspect, of which only the first two bytes are read
+     * @return true if the data begins with a usable zlib header
+     */
+    public static boolean isZlibData(byte[] data) {
+        if (data.length < 2)
+            return false;
+
+        int method = data[0] & 0xFF;
+        int flags = data[1] & 0xFF;
+        boolean presetDictionary = (flags & 0x20) != 0;
+        return (method & 0x0F) == 8 && method >> 4 <= 7 && !presetDictionary && ((method << 8) | flags) % 31 == 0;
     }
 }

@@ -11,6 +11,7 @@ import dev.railroadide.railroad.ide.projectexplorer.dialog.CreateFileDialog;
 import dev.railroadide.railroad.ide.ui.IDEDockItem;
 import dev.railroadide.railroad.ide.ui.IDEWorkspaceActions;
 import dev.railroadide.railroad.ide.ui.codeeditor.CodeEditorPane;
+import dev.railroadide.railroad.ide.ui.codeeditor.LineEditing;
 import dev.railroadide.railroad.ide.ui.editor.EditorTab;
 import dev.railroadide.railroad.ide.ui.editor.EditorTabManager;
 import dev.railroadide.railroad.ide.ui.navigation.quickopen.GoToClassContributor;
@@ -265,7 +266,7 @@ public final class Commands {
         "railroad:save",
         "railroad.menu.file.save",
         _ -> Services.EDITOR_TAB_MANAGER.activeTab()
-            .map(tab -> tab.view().activeEditor() != null)
+            .map(tab -> tab.view().fileEditor() != null)
             .orElse(false),
         _ -> showSaveFailures(Services.EDITOR_TAB_MANAGER.saveActive()),
         List.of(new KeybindData(
@@ -281,7 +282,7 @@ public final class Commands {
         "railroad:save_as",
         "railroad.menu.file.save_as",
         _ -> Services.EDITOR_TAB_MANAGER.activeTab()
-            .map(tab -> tab.view().activeEditor() != null)
+            .map(tab -> tab.view().fileEditor() != null)
             .orElse(false),
         _ -> saveActiveAs(),
         List.of(new KeybindData(
@@ -427,6 +428,90 @@ public final class Commands {
         CodeEditorPane::supportsSignatureHelp,
         CodeEditorPane::showParameterInfo,
         new KeybindData(KeyCode.P, new KeyCombination.Modifier[]{KeyCombination.CONTROL_DOWN}));
+
+    /**
+     * Deletes the preceding word on the current editor line, skipping intervening whitespace.
+     */
+    public static final Command<CodeEditorPane> DELETE_PREVIOUS_WORD_ON_LINE = registerCodeEditorCommand(
+        "railroad:delete_previous_word_on_line",
+        "railroad.settings.keybinds.delete_previous_word_on_line",
+        CodeEditorPane::isEditable,
+        CodeEditorPane::deletePreviousWordOnLine,
+        new KeybindData(KeyCode.BACK_SPACE, new KeyCombination.Modifier[]{KeyCombination.CONTROL_DOWN}));
+
+    /**
+     * Comments out or uncomments the selected lines.
+     */
+    public static final Command<CodeEditorPane> TOGGLE_LINE_COMMENT = registerCodeEditorCommand(
+        "railroad:toggle_line_comment",
+        "railroad.menu.edit.toggle_line_comment",
+        LineEditing::canToggleLineComment,
+        LineEditing::toggleLineComment,
+        new KeybindData(KeyCode.SLASH, new KeyCombination.Modifier[]{KeyCombination.SHORTCUT_DOWN}));
+
+    /**
+     * Encloses the selection in a block comment or removes its comment markers.
+     */
+    public static final Command<CodeEditorPane> TOGGLE_BLOCK_COMMENT = registerCodeEditorCommand(
+        "railroad:toggle_block_comment",
+        "railroad.menu.edit.toggle_block_comment",
+        LineEditing::canToggleBlockComment,
+        LineEditing::toggleBlockComment,
+        new KeybindData(KeyCode.SLASH,
+            new KeyCombination.Modifier[]{KeyCombination.SHORTCUT_DOWN, KeyCombination.SHIFT_DOWN}));
+
+    /**
+     * Duplicates the selection, or the caret's line when nothing is selected.
+     */
+    public static final Command<CodeEditorPane> DUPLICATE_LINES = registerCodeEditorCommand(
+        "railroad:duplicate_lines",
+        "railroad.menu.edit.duplicate_lines",
+        CodeEditorPane::isEditable,
+        LineEditing::duplicate,
+        new KeybindData(KeyCode.D, new KeyCombination.Modifier[]{KeyCombination.SHORTCUT_DOWN}));
+
+    /**
+     * Deletes the selected lines.
+     */
+    public static final Command<CodeEditorPane> DELETE_LINES = registerCodeEditorCommand(
+        "railroad:delete_lines",
+        "railroad.menu.edit.delete_lines",
+        CodeEditorPane::isEditable,
+        LineEditing::deleteLines,
+        new KeybindData(KeyCode.K,
+            new KeyCombination.Modifier[]{KeyCombination.SHORTCUT_DOWN, KeyCombination.SHIFT_DOWN}));
+
+    /**
+     * Moves the selected lines above the previous line.
+     */
+    public static final Command<CodeEditorPane> MOVE_LINES_UP = registerCodeEditorCommand(
+        "railroad:move_lines_up",
+        "railroad.menu.edit.move_lines_up",
+        CodeEditorPane::isEditable,
+        LineEditing::moveLinesUp,
+        new KeybindData(KeyCode.UP, new KeyCombination.Modifier[]{KeyCombination.ALT_DOWN, KeyCombination.SHIFT_DOWN}));
+
+    /**
+     * Moves the selected lines below the next line.
+     */
+    public static final Command<CodeEditorPane> MOVE_LINES_DOWN = registerCodeEditorCommand(
+        "railroad:move_lines_down",
+        "railroad.menu.edit.move_lines_down",
+        CodeEditorPane::isEditable,
+        LineEditing::moveLinesDown,
+        new KeybindData(KeyCode.DOWN,
+            new KeyCombination.Modifier[]{KeyCombination.ALT_DOWN, KeyCombination.SHIFT_DOWN}));
+
+    /**
+     * Joins the selected lines, or the caret's line and the next one.
+     */
+    public static final Command<CodeEditorPane> JOIN_LINES = registerCodeEditorCommand(
+        "railroad:join_lines",
+        "railroad.menu.edit.join_lines",
+        CodeEditorPane::isEditable,
+        LineEditing::joinLines,
+        new KeybindData(KeyCode.J,
+            new KeyCombination.Modifier[]{KeyCombination.SHORTCUT_DOWN, KeyCombination.SHIFT_DOWN}));
 
     /**
      * Resolves the code editor shown by the active editor tab.
@@ -1072,7 +1157,7 @@ public final class Commands {
 
     private static void saveActiveAs() {
         EditorTab activeTab = Services.EDITOR_TAB_MANAGER.activeTab().orElse(null);
-        if (activeTab == null || activeTab.view().activeEditor() == null)
+        if (activeTab == null || activeTab.view().fileEditor() == null)
             return;
 
         var fileChooser = new FileChooser();

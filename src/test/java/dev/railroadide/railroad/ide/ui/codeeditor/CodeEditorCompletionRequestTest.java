@@ -2,9 +2,11 @@ package dev.railroadide.railroad.ide.ui.codeeditor;
 
 import dev.railroadide.railroad.ide.completion.*;
 import dev.railroadide.railroad.ide.sst.document.api.*;
+import dev.railroadide.railroad.ide.sst.impl.java.JavaSemanticCompletionEngine;
 import dev.railroadide.railroad.ide.sst.request.api.*;
 import dev.railroadide.railroad.plugin.spi.dto.Project;
 import dev.railroadide.railroad.project.RailroadProject;
+import dev.railroadide.railroad.settings.Settings;
 import javafx.application.Platform;
 import javafx.scene.Scene;
 import javafx.scene.image.WritableImage;
@@ -30,6 +32,8 @@ import dev.railroadide.railroad.ui.RRListView;
 import dev.railroadide.railroad.ide.sst.provider.api.CapabilityRegistry;
 import dev.railroadide.railroad.ide.sst.provider.api.LanguageSession;
 import javafx.scene.Node;
+import javafx.scene.control.Label;
+import javafx.scene.text.Text;
 
 import static dev.railroadide.railroad.ide.ui.codeeditor.CodeEditorRequestTestSupport.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -391,7 +395,332 @@ public class CodeEditorCompletionRequestTest {
     }
 
     @Test
-    public void prefixTypedDuringARequestUsesTheCurrentRevisionAndCanBeRequestedAgain() throws Exception {
+    public void pairedParenthesesOfferALambdaAndAcceptItInsideTheCall() throws Exception {
+        String prefix = "class Example { void use(Runnable action) {} void run() { use";
+        String suffix = "; } }";
+        try (Fixture fixture = open(context -> {
+            String text = ((TextDocumentSnapshot) context.documentSnapshot()).text();
+            return new FeatureResult<>(context,
+                JavaSemanticCompletionEngine.compute(text, prefix.length(), null, context::checkActive));
+        }, prefix + suffix, "("::equals)) {
+            TestEditor editor = fixture.editor;
+            onFx(() -> {
+                editor.insertText(prefix.length(), "()");
+                editor.moveTo(prefix.length() + 1);
+                return null;
+            });
+
+            assertNotNull(fixture.provider.requests.poll(10, TimeUnit.SECONDS));
+            awaitRequests(editor.featureRequests);
+            onFx(() -> {
+                RRListView<CompletionItem> list = editor.activeCompletionList.get();
+                assertNotNull(list);
+                assertEquals(List.of("() ->"), list.getItems().stream().map(CompletionItem::label).toList());
+                editor.press(KeyCode.ENTER, false);
+                assertEquals(prefix + "(() -> )" + suffix, editor.getText());
+                assertEquals(prefix.length() + "(() -> ".length(), editor.getCaretPosition());
+                return null;
+            });
+        }
+    }
+
+    @Test
+    public void typingAndAcceptingAJavaKeywordReplacesThePrefix() throws Exception {
+        String prefix = "class Example { int run() { ";
+        String suffix = " } }";
+        try (Fixture fixture = open(context -> {
+            String text = ((TextDocumentSnapshot) context.documentSnapshot()).text();
+            return new FeatureResult<>(context,
+                JavaSemanticCompletionEngine.compute(text, prefix.length(), null, context::checkActive));
+        }, prefix + suffix, "r"::equals)) {
+            TestEditor editor = fixture.editor;
+            onFx(() -> {
+                editor.moveTo(prefix.length());
+                editor.insertText(editor.getCaretPosition(), "r");
+                return null;
+            });
+
+            assertNotNull(fixture.provider.requests.poll(10, TimeUnit.SECONDS));
+            awaitRequests(editor.featureRequests);
+            onFx(() -> {
+                editor.insertText(editor.getCaretPosition(), "et");
+                RRListView<CompletionItem> list = editor.activeCompletionList.get();
+                assertNotNull(list);
+                CompletionItem keyword = CompletionItem.keyword("return");
+                assertTrue(list.getItems().contains(keyword));
+                list.getSelectionModel().select(keyword);
+                editor.press(KeyCode.ENTER, false);
+                assertEquals(prefix + "return" + suffix, editor.getText());
+                assertEquals(prefix.length() + "return".length(), editor.getCaretPosition());
+                return null;
+            });
+        }
+    }
+
+    @Test
+    public void tabExpandsATemplateWhoseKeyWasTypedInFull() throws Exception {
+        String prefix = "class Example { void run() { ";
+        String suffix = " } }";
+        try (Fixture fixture = openJava(prefix + suffix, prefix.length(), "s")) {
+            TestEditor editor = fixture.editor;
+            onFx(() -> {
+                editor.insertText(editor.getCaretPosition(), "out");
+                RRListView<CompletionItem> list = editor.activeCompletionList.get();
+                assertNotNull(list);
+                list.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.TAB, false, false, false, false));
+                assertEquals(prefix + "System.out.println();" + suffix, editor.getText());
+                assertEquals(prefix.length() + "System.out.println(".length(), editor.getCaretPosition());
+                assertNull(editor.activeCompletionPopup.get());
+
+                editor.insertText(editor.getCaretPosition(), "value");
+                editor.press(KeyCode.TAB, false);
+                assertEquals(prefix + "System.out.println(value);" + suffix, editor.getText());
+                assertEquals(prefix.length() + "System.out.println(value);".length(), editor.getCaretPosition());
+                return null;
+            });
+        }
+    }
+
+    @Test
+    public void tabVisitsTemplateStopsAndMirrorsEditsIntoLinkedOccurrences() throws Exception {
+        String prefix = "class Example { void run() { ";
+        String suffix = " } }";
+        try (Fixture fixture = openJava(prefix + suffix, prefix.length(), "f")) {
+            TestEditor editor = fixture.editor;
+            onFx(() -> {
+                editor.insertText(editor.getCaretPosition(), "ori");
+                editor.press(KeyCode.TAB, false);
+                assertTrue(editor.getText().startsWith(prefix + "for (int i = 0; i < ; i++) {\n"), editor.getText());
+                assertEquals("i", editor.getSelectedText());
+                assertEquals(prefix.length() + "for (int ".length(), editor.getSelection().getStart());
+
+                editor.replaceSelection("index");
+                return null;
+            });
+
+            onFx(() -> {
+                String loop = "for (int index = 0; index < ; index++) {\n";
+                assertTrue(editor.getText().startsWith(prefix + loop), editor.getText());
+                assertEquals(prefix.length() + "for (int index".length(), editor.getCaretPosition());
+
+                editor.press(KeyCode.TAB, false);
+                assertEquals(prefix.length() + "for (int index = 0; index < ".length(), editor.getCaretPosition());
+                assertEquals(0, editor.getSelection().getLength());
+
+                editor.insertText(editor.getCaretPosition(), "limit");
+                return null;
+            });
+
+            onFx(() -> {
+                String loop = "for (int index = 0; index < limit; index++) {\n";
+                assertTrue(editor.getText().startsWith(prefix + loop), editor.getText());
+
+                editor.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.TAB, true, false, false, false));
+                assertEquals("index", editor.getSelectedText());
+                editor.press(KeyCode.TAB, false);
+                editor.press(KeyCode.TAB, false);
+                assertEquals(editor.getText().indexOf("\n}", prefix.length()), editor.getCaretPosition());
+                assertTrue(editor.getText().endsWith("\n}" + suffix), editor.getText());
+                return null;
+            });
+        }
+    }
+
+    @Test
+    public void editingOutsideTheCurrentStopEndsTheTemplateSoTabIndentsAgain() throws Exception {
+        String prefix = "class Example { void run() { ";
+        String suffix = " } }";
+        try (Fixture fixture = openJava(prefix + suffix, prefix.length(), "s")) {
+            TestEditor editor = fixture.editor;
+            onFx(() -> {
+                editor.insertText(editor.getCaretPosition(), "out");
+                editor.press(KeyCode.TAB, false);
+                String expanded = prefix + "System.out.println();" + suffix;
+                assertEquals(expanded, editor.getText());
+
+                editor.insertText(0, "// ");
+                editor.moveTo(("// " + prefix + "System.out.println(").length());
+                editor.press(KeyCode.TAB, false);
+                assertNotEquals("// " + expanded, editor.getText());
+                assertTrue(editor.getText().startsWith("// " + prefix + "System.out.println("), editor.getText());
+                assertTrue(editor.getText().endsWith(");" + suffix), editor.getText());
+                return null;
+            });
+        }
+    }
+
+    @Test
+    public void tabExpandsAPostfixTemplateOverItsReceiver() throws Exception {
+        String prefix = "class Item { } class Example { void run(Item item) { item";
+        String suffix = " } }";
+        try (Fixture fixture = openJava(prefix + suffix, prefix.length(), ".")) {
+            TestEditor editor = fixture.editor;
+            onFx(() -> {
+                editor.insertText(editor.getCaretPosition(), "sout");
+                editor.press(KeyCode.TAB, false);
+                String statement = "System.out.println(item);";
+                int receiver = prefix.length() - "item".length();
+                assertEquals(prefix.substring(0, receiver) + statement + suffix, editor.getText());
+                assertEquals(receiver + statement.length(), editor.getCaretPosition());
+                return null;
+            });
+        }
+    }
+
+    @Test
+    public void tabIndentsWhenTheTypedWordIsOnlyAPrefixOfATemplateKey() throws Exception {
+        String prefix = "class Example { void run() { ";
+        String suffix = " } }";
+        try (Fixture fixture = openJava(prefix + suffix, prefix.length(), "s")) {
+            TestEditor editor = fixture.editor;
+            onFx(() -> {
+                editor.insertText(editor.getCaretPosition(), "ou");
+                RRListView<CompletionItem> list = editor.activeCompletionList.get();
+                assertNotNull(list);
+                list.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.TAB, false, false, false, false));
+                assertTrue(editor.getText().startsWith(prefix + "sou"), editor.getText());
+                assertFalse(editor.getText().contains("System.out"), editor.getText());
+                assertTrue(editor.getText().length() > (prefix + "sou" + suffix).length(), editor.getText());
+                assertNull(editor.activeCompletionPopup.get());
+                return null;
+            });
+        }
+    }
+
+    private Fixture openJava(String source, int triggerAt, String typed) throws Exception {
+        Fixture fixture = open(context -> {
+            String text = ((TextDocumentSnapshot) context.documentSnapshot()).text();
+            return new FeatureResult<>(context,
+                JavaSemanticCompletionEngine.compute(text, triggerAt, null, context::checkActive));
+        }, source, typed::equals);
+        onFx(() -> {
+            fixture.editor.moveTo(triggerAt);
+            fixture.editor.insertText(triggerAt, typed);
+            return null;
+        });
+
+        assertNotNull(fixture.provider.requests.poll(10, TimeUnit.SECONDS));
+        awaitRequests(fixture.editor.featureRequests);
+        return fixture;
+    }
+
+    @Test
+    public void horizontalArrowsMoveTheCaretFromAutomaticAndManualCompletion() throws Exception {
+        try (Fixture fixture = open(context -> new FeatureResult<>(context, new CompletionResult(5, List.of(
+            new CompletionItem("leaf", "leaf"), new CompletionItem("length", "length")))), "this", "."::equals)) {
+            TestEditor editor = fixture.editor;
+            onFx(() -> {
+                editor.appendText(".");
+                return null;
+            });
+
+            assertNotNull(fixture.provider.requests.poll(10, TimeUnit.SECONDS));
+            awaitRequests(editor.featureRequests);
+            onFx(() -> {
+                RRListView<CompletionItem> list = editor.activeCompletionList.get();
+                assertNotNull(list);
+                assertTrue(editor.activeCompletionPopup.get().isShowing());
+                list.requestFocus();
+                assertSame(list, editor.activeCompletionPopup.get().getScene().getFocusOwner());
+                editor.press(KeyCode.DOWN, false);
+                assertEquals(1, list.getSelectionModel().getSelectedIndex());
+                editor.press(KeyCode.UP, false);
+                assertEquals(0, list.getSelectionModel().getSelectedIndex());
+                assertEquals(5, editor.getCaretPosition());
+
+                editor.press(KeyCode.LEFT, false);
+                assertEquals(4, editor.getCaretPosition());
+                assertEquals("this.", editor.getText());
+                assertNull(editor.activeCompletionPopup.get());
+
+                editor.appendText("tail");
+                editor.moveTo(5);
+                editor.press(KeyCode.SPACE, true);
+                return null;
+            });
+
+            assertNotNull(fixture.provider.requests.poll(10, TimeUnit.SECONDS));
+            awaitRequests(editor.featureRequests);
+            onFx(() -> {
+                RRListView<CompletionItem> list = editor.activeCompletionList.get();
+                assertNotNull(list);
+                assertTrue(editor.activeCompletionPopup.get().isShowing());
+                list.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.RIGHT, true, false, false, false));
+                assertEquals(6, editor.getCaretPosition());
+                assertEquals(5, editor.getAnchor());
+                assertEquals("t", editor.getSelectedText());
+                assertEquals("this.tail", editor.getText());
+                assertNull(editor.activeCompletionPopup.get());
+                return null;
+            });
+        }
+    }
+
+    @Test
+    public void ranksPrefixesBeforePartialMatchesAndHonoursTheCaseSetting() throws Exception {
+        boolean previous = Settings.AUTOCOMPLETE_CASE_SENSITIVE.getOrDefaultValue();
+        try {
+            for (boolean caseSensitive : List.of(false, true)) {
+                onFx(() -> {
+                    Settings.AUTOCOMPLETE_CASE_SENSITIVE.setValue(caseSensitive);
+                    return null;
+                });
+
+                try (Fixture fixture = open(context -> new FeatureResult<>(context, new CompletionResult(5, List.of(
+                    new CompletionItem("loadFile", "loadFile"), new CompletionItem("lfPrefix", "lfPrefix")))),
+                    "this.", text -> text.endsWith("."))) {
+                    fixture.request();
+                    awaitRequests(fixture.editor.featureRequests);
+                    onFx(() -> {
+                        fixture.editor.appendText("lf");
+                        RRListView<CompletionItem> list = fixture.editor.activeCompletionList.get();
+                        assertNotNull(list);
+                        List<String> names = list.getItems().stream().map(CompletionItem::insertText).toList();
+                        assertEquals(caseSensitive ? List.of("lfPrefix") : List.of("lfPrefix", "loadFile"), names);
+                        if (caseSensitive) {
+                            int end = fixture.editor.getLength();
+                            fixture.editor.replaceText(end - 1, end, "F");
+                            assertEquals("loadFile", list.getSelectionModel().getSelectedItem().insertText());
+                            fixture.editor.press(KeyCode.ENTER, false);
+                            assertEquals("this.loadFile", fixture.editor.getText());
+                        }
+
+                        return null;
+                    });
+                }
+            }
+        } finally {
+            onFx(() -> {
+                Settings.AUTOCOMPLETE_CASE_SENSITIVE.setValue(previous);
+                return null;
+            });
+        }
+    }
+
+    @Test
+    public void keywordsRankAboveOtherPrefixMatchesButNotAboveAnExactName() throws Exception {
+        try (Fixture fixture = open(context -> new FeatureResult<>(context, new CompletionResult(5, List.of(
+            new CompletionItem("st", "st"), new CompletionItem("stack", "stack"),
+            new CompletionItem("String", "String", "", "", CompletionItem.Kind.TYPE, false, false, null),
+            new CompletionItem("static", "static", "", "", CompletionItem.Kind.KEYWORD, false, false, null)))),
+            "this.", text -> text.endsWith("."))) {
+            fixture.request();
+            awaitRequests(fixture.editor.featureRequests);
+            onFx(() -> {
+                fixture.editor.appendText("s");
+                RRListView<CompletionItem> list = fixture.editor.activeCompletionList.get();
+                assertNotNull(list);
+                assertEquals("static", list.getItems().getFirst().insertText());
+                fixture.editor.appendText("t");
+                assertEquals(List.of("st", "static"),
+                    list.getItems().stream().map(CompletionItem::insertText).limit(2).toList());
+                return null;
+            });
+        }
+    }
+
+    @Test
+    public void prefixTypedDuringARequestFiltersItsResultAndCanBeRequestedAgain() throws Exception {
         var release = new CountDownLatch(1);
         try (Fixture fixture = open(context -> {
             if (((TextDocumentSnapshot) context.documentSnapshot()).text().equals("this.")) {
@@ -403,16 +732,16 @@ public class CodeEditorCompletionRequestTest {
         }, "this.", text -> text.endsWith("."))) {
             TestEditor editor = fixture.editor;
             try {
-                FeatureRequestContext old = fixture.request();
+                FeatureRequestContext pending = fixture.request();
                 onFx(() -> {
-                    editor.appendText("le");
+                    editor.appendText("l");
+                    editor.appendText("e");
                     return null;
                 });
 
-                assertTrue(old.cancellationToken().isCancellationRequested());
-                FeatureRequestContext replacement = fixture.provider.requests.poll(10, TimeUnit.SECONDS);
-                assertNotNull(replacement);
-                assertEquals("this.le", ((TextDocumentSnapshot) replacement.documentSnapshot()).text());
+                assertFalse(pending.cancellationToken().isCancellationRequested(),
+                    "Restarting on every keystroke would starve a slow provider while the user keeps typing");
+                assertNull(fixture.provider.requests.poll(200, TimeUnit.MILLISECONDS));
             } finally {
                 release.countDown();
             }
@@ -444,6 +773,47 @@ public class CodeEditorCompletionRequestTest {
     }
 
     @Test
+    public void aFullerRequestKeepsTheShownSuggestionsUntilItArrives() throws Exception {
+        var release = new CountDownLatch(1);
+        try (Fixture fixture = open(context -> {
+            String text = ((TextDocumentSnapshot) context.documentSnapshot()).text();
+            if (text.equals("this."))
+                return new FeatureResult<>(context, new CompletionResult(5, List.of(
+                    new CompletionItem("localCount", "localCount"), new CompletionItem("size", "size"))));
+
+            await(release);
+            return new FeatureResult<>(context, new CompletionResult(5, List.of(
+                new CompletionItem("localCount", "localCount"), new CompletionItem("LocalDate", "LocalDate"))));
+        }, "this.", text -> text.endsWith(".") || text.equals("l"))) {
+            TestEditor editor = fixture.editor;
+            try {
+                fixture.request();
+                awaitRequests(editor.featureRequests);
+                onFx(() -> {
+                    editor.appendText("l");
+                    editor.appendText("o");
+                    assertEquals(List.of(new CompletionItem("localCount", "localCount")),
+                        editor.activeCompletionList.get().getItems());
+                    return null;
+                });
+
+                FeatureRequestContext fuller = fixture.provider.requests.poll(10, TimeUnit.SECONDS);
+                assertNotNull(fuller);
+                assertEquals("this.l", ((TextDocumentSnapshot) fuller.documentSnapshot()).text());
+            } finally {
+                release.countDown();
+            }
+
+            awaitRequests(editor.featureRequests);
+            onFx(() -> {
+                assertEquals(List.of("localCount", "LocalDate"), editor.activeCompletionList.get().getItems()
+                    .stream().map(CompletionItem::insertText).toList());
+                return null;
+            });
+        }
+    }
+
+    @Test
     public void popupFitsFilteredRowsAndKeepsTheFullSignatureAccessible() throws Exception {
         var method = CompletionItem.method("length", "", "int", false);
         var field = CompletionItem.field("limit", "long", true);
@@ -459,11 +829,19 @@ public class CodeEditorCompletionRequestTest {
                 list.layout();
                 List<String> labels = list.lookupAll(".list-cell").stream().map(Node::getAccessibleText).toList();
                 assertTrue(labels.contains("length() : int"));
-                assertTrue(labels.contains("static limit : long"));
+                assertTrue(labels.contains("limit : long (static)"));
                 assertTrue(labels.contains("Size from provider"));
+                Node staticCell = list.lookupAll(".list-cell").stream()
+                    .filter(cell -> "limit : long (static)".equals(cell.getAccessibleText()))
+                    .findFirst().orElseThrow();
+                assertEquals("limit", ((Label) staticCell.lookup(".completion-name")).getText());
+                assertTrue(staticCell.lookup(".completion-static-badge").isVisible());
+                assertEquals(1, list.lookupAll(".completion-static-badge").stream().filter(Node::isVisible).count());
                 fixture.editor.appendText("len");
                 assertEquals(List.of(method), list.getItems());
                 assertEquals(list.getFixedCellSize(), list.prefHeight(-1));
+                list.layout();
+                assertTrue(list.lookupAll(".completion-static-badge").stream().noneMatch(Node::isVisible));
                 list.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.SPACE,
                     false, true, false, false));
                 return null;
@@ -478,6 +856,35 @@ public class CodeEditorCompletionRequestTest {
                 return null;
             });
         }
+    }
+
+    @Test
+    public void longSignaturesTruncateTheirParametersButKeepTheWholeName() throws Exception {
+        String name = "getRenderBoundingBoxForMultiblockStructure";
+        var override = CompletionItem.override(name, "CokeOvenBlockEntity, IndustriaBlockEntityRenderState",
+            "IndustriaBlockEntityRenderer", new CompletionItem.Template("@Override", 0));
+        try (Fixture fixture = open(context -> new FeatureResult<>(context,
+            new CompletionResult(5, List.of(override))), "this.", inserted -> inserted.endsWith("."))) {
+            fixture.request();
+            awaitRequests(fixture.editor.featureRequests);
+            onFx(() -> {
+                RRListView<CompletionItem> list = fixture.editor.activeCompletionList.get();
+                list.applyCss();
+                list.layout();
+                assertEquals(name, renderedText(list, ".completion-name"));
+                assertEquals(override.detail(), renderedText(list, ".completion-detail"));
+                assertNotEquals(override.suffix(), renderedText(list, ".completion-suffix"));
+                return null;
+            });
+        }
+    }
+
+    private static String renderedText(RRListView<CompletionItem> list, String labelStyle) {
+        Node label = list.lookupAll(labelStyle).stream()
+            .filter(node -> node instanceof Label shown && !shown.getText().isEmpty())
+            .findFirst()
+            .orElseThrow();
+        return ((Text) label.lookup(".text")).getText();
     }
 
     @Test
@@ -498,6 +905,41 @@ public class CodeEditorCompletionRequestTest {
     @Test
     public void pickingTheArrayLengthFieldInsertsOnlyItsName() throws Exception {
         assertCompletionEdit("array.le|;", "array.length|;", CompletionItem.field("length", "int", false));
+    }
+
+    @Test
+    public void pickingAnOverrideInsertsItsTemplateAndImportsAsOneEditWithTheCaretInTheBody() throws Exception {
+        String imports = "package p;\nimport a.B;\n";
+        String original = imports + "class A {\n    toS\n}";
+        String declaration = "@Override\npublic String toString() {\n\treturn null;\n}";
+        var override = CompletionItem.override("toString", "", "Object",
+            new CompletionItem.Template(declaration, declaration.indexOf("return"), List.of(
+                new CompletionItem.Insertion(original.indexOf("import a.B;"), "import a.A;\n"),
+                new CompletionItem.Insertion(original.indexOf("import a.B;") + "import a.B;".length(),
+                    "\nimport a.C;"))));
+        try (Fixture fixture = open(context -> new FeatureResult<>(context,
+            new CompletionResult(original.indexOf("toS"), List.of(override))), original, text -> !text.isEmpty())) {
+            TestEditor editor = fixture.editor;
+            onFx(() -> {
+                editor.moveTo(original.indexOf("toS") + 2);
+                editor.press(KeyCode.SPACE, true);
+                return null;
+            });
+
+            assertNotNull(fixture.provider.requests.poll(10, TimeUnit.SECONDS));
+            awaitRequests(editor.featureRequests);
+            onFx(() -> {
+                editor.press(KeyCode.ENTER, false);
+                String expected = "package p;\nimport a.A;\nimport a.B;\nimport a.C;\n"
+                    + "class A {\n    @Override\n    public String toString() {\n    "
+                    + editor.indentationUnit() + "return null;\n    }\n}";
+                assertEquals(expected, editor.getText());
+                assertEquals(expected.indexOf("return"), editor.getCaretPosition());
+                editor.undo();
+                assertEquals(original, editor.getText());
+                return null;
+            });
+        }
     }
 
     private void assertCompletionEdit(String before, String after, CompletionItem... suggestions) throws Exception {
@@ -595,7 +1037,7 @@ public class CodeEditorCompletionRequestTest {
         var store = new DefaultDocumentStore("test", new WorkspaceConfigurationSnapshot(0, Set.of()));
         var provider = new ControlledProvider(computation, triggerPolicy);
         Fixture fixture = onFx(() -> {
-            BlockingQueue<Throwable> failures = new LinkedBlockingQueue<Throwable>();
+            BlockingQueue<Throwable> failures = new LinkedBlockingQueue<>();
             Thread.UncaughtExceptionHandler previousHandler = Thread.currentThread().getUncaughtExceptionHandler();
             Thread.currentThread().setUncaughtExceptionHandler((_, failure) -> failures.add(failure));
             Project project = new RailroadProject(directory, "Completion request", new WritableImage(1, 1));
@@ -685,7 +1127,7 @@ public class CodeEditorCompletionRequestTest {
         }
 
         @Override
-        public boolean shouldTrigger(String insertedText) {
+        public boolean shouldTrigger(String linePrefix, String insertedText) {
             return triggerPolicy.test(insertedText);
         }
 

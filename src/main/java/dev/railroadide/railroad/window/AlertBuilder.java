@@ -1,6 +1,5 @@
 package dev.railroadide.railroad.window;
 
-import dev.railroadide.railroad.AppResources;
 import dev.railroadide.railroad.ui.RRButton;
 import dev.railroadide.railroad.ui.RRHBox;
 import dev.railroadide.railroad.ui.RRStackPane;
@@ -27,13 +26,14 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.paint.Color;
-import javafx.scene.shape.Circle;
 import javafx.scene.text.Text;
 import javafx.scene.text.TextAlignment;
 import javafx.scene.text.TextFlow;
 import javafx.stage.Stage;
 import javafx.util.Duration;
 import javafx.stage.Window;
+
+import java.util.Locale;
 
 // TODO: Add a way to make the content translatable with arguments
 /**
@@ -198,7 +198,7 @@ public class AlertBuilder<T extends AlertBuilder<?>> {
 
         var card = new RRVBox();
         card.setAlignment(Pos.TOP_LEFT);
-        card.getStyleClass().addAll("alert-card", "alert-" + alertType.name().toLowerCase());
+        card.getStyleClass().addAll("alert-card", "alert-" + alertType.name().toLowerCase(Locale.ROOT));
 
         var header = new RRHBox();
         header.setAlignment(Pos.CENTER_LEFT);
@@ -206,8 +206,6 @@ public class AlertBuilder<T extends AlertBuilder<?>> {
 
         var iconWrap = new RRStackPane();
         iconWrap.getStyleClass().add("alert-icon-wrap");
-        var iconBg = new Circle();
-        iconBg.getStyleClass().add("alert-icon-bg");
 
         var fontIcon = new MFXFontIcon(switch (alertType) {
             case INFO -> FontAwesomeSolid.CIRCLE_INFO;
@@ -218,7 +216,7 @@ public class AlertBuilder<T extends AlertBuilder<?>> {
 
         fontIcon.setSize(16);
         fontIcon.getStyleClass().add("alert-icon");
-        iconWrap.getChildren().setAll(iconBg, fontIcon);
+        iconWrap.getChildren().add(fontIcon);
 
         Label titleLbl = translateTitle ? new LocalizedLabel(title) : new Label(title);
         titleLbl.getStyleClass().add("alert-title");
@@ -229,7 +227,7 @@ public class AlertBuilder<T extends AlertBuilder<?>> {
 
         var contentFlow = new TextFlow(translateContent ? new LocalizedText(content) : new Text(content));
         contentFlow.setTextAlignment(TextAlignment.LEFT);
-        contentFlow.getStyleClass().add("alert-content");
+        contentFlow.getStyleClass().addAll("alert-content", "alert-message");
 
         var buttons = new RRHBox(10);
         buttons.setAlignment(Pos.CENTER_RIGHT);
@@ -276,10 +274,6 @@ public class AlertBuilder<T extends AlertBuilder<?>> {
 
         var scene = new Scene(overlay);
         scene.setFill(Color.TRANSPARENT);
-        var stylesheet = AppResources.getResource("styles/alert.css");
-        if (stylesheet != null) {
-            scene.getStylesheets().add(stylesheet.toExternalForm());
-        }
 
         scene.addEventFilter(KeyEvent.KEY_PRESSED, event -> {
             if (event.getCode() == KeyCode.ESCAPE) {

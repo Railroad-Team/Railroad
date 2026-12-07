@@ -1,5 +1,11 @@
 package dev.railroadide.railroad.ide.language.impl.index;
 
+import dev.railroadide.railroad.ide.language.jvm.JvmSourceSets;
+import dev.railroadide.railroad.Railroad;
+import dev.railroadide.railroad.ide.language.jvm.JvmClassDeclaration;
+import dev.railroadide.railroad.ide.language.jvm.JvmDeclarationProvider;
+import dev.railroadide.railroad.ide.sst.project.JavaForeignSymbolIndex;
+import java.util.function.Supplier;
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
 import dev.railroadide.railroad.ide.activity.ActivityProgress;
@@ -30,7 +36,7 @@ import com.google.common.cache.CacheStats;
  * Builds reusable Java analysis inputs exclusively from captured documents and configuration.
  */
 public final class JavaWorkspaceAnalysisProvider implements AutoCloseable {
-    private static final Path RUNNING_JDK = Path.of(System.getProperty("java.home")).toAbsolutePath().normalize();
+
     private static final ExecutorService BINARY_LOADS = Executors.newThreadPerTaskExecutor(
         Thread.ofVirtual().name("railroad-java-binaries-", 0).factory());
     private final Cache<WorkspaceKey, WorkspaceBuild> workspaces;
@@ -41,6 +47,8 @@ public final class JavaWorkspaceAnalysisProvider implements AutoCloseable {
     private final Object publicationLock = new Object();
     private volatile boolean closed;
     private volatile long cacheGeneration;
+    private volatile ForeignCombination lastForeignCombination;
+    private static final Supplier<List<JvmDeclarationProvider>> NO_FOREIGN_DECLARATIONS = List::of;
 
     /**
      * Creates bounded caches retaining at most four workspace results, 512 source revisions and two binary indexes.
@@ -129,7 +137,7 @@ public final class JavaWorkspaceAnalysisProvider implements AutoCloseable {
      * @return analysis inputs containing the request and its captured dependencies
      */
     public JavaWorkspaceAnalysis capture(WorkspaceSnapshot workspace, DocumentId request) {
-        return capture(workspace, request, this::checkActive);
+        return capture(workspace, request, this::checkActive, NO_FOREIGN_DECLARATIONS);
     }
 
     /**
@@ -139,13 +147,30 @@ public final class JavaWorkspaceAnalysisProvider implements AutoCloseable {
      * @return complete immutable analysis inputs; cancelled loads are never published as workspace results
      */
     public JavaWorkspaceAnalysis capture(RequestContext context) {
+        return capture(context, NO_FOREIGN_DECLARATIONS);
+    }
+
+    /**
+     * Captures analysis that also sees the classes other JVM languages declare in the captured workspace. Their
+     * declarations rank below Java sources and above libraries and the JDK.
+     *
+     * @param context captured workspace and execution controls, optionally selecting a document
+     * @param foreign supplies the declaration providers of the project's other JVM languages
+     * @return complete immutable analysis inputs; cancelled loads are never published as workspace results
+     */
+    public JavaWorkspaceAnalysis capture(RequestContext context, Supplier<List<JvmDeclarationProvider>> foreign) {
         Objects.requireNonNull(context, "context");
         return capture(context.workspaceSnapshot(),
             context instanceof FeatureRequestContext feature ? feature.documentSnapshot().id() : null,
-            context::checkActive);
+            context::checkActive, Objects.requireNonNull(foreign, "foreign"));
     }
 
-    private JavaWorkspaceAnalysis capture(WorkspaceSnapshot workspace, DocumentId request, Runnable requestCheck) {
+    private JavaWorkspaceAnalysis capture(
+        WorkspaceSnapshot workspace,
+        DocumentId request,
+        Runnable requestCheck,
+        Supplier<List<JvmDeclarationProvider>> foreign
+    ) {
         Objects.requireNonNull(workspace);
         long generation = cacheGeneration;
         Runnable check = () -> {
@@ -173,7 +198,7 @@ public final class JavaWorkspaceAnalysisProvider implements AutoCloseable {
             Path file = document == null ? null : document.uri().filePath().orElse(null);
             SourceContext scope = sourceContext(workspace.configuration(), file, document);
             Set<Path> roots = scope.sourceSet() == null
-                ? sourceRoots(workspace.configuration())
+                ? JvmSourceSets.sourceRoots(workspace.configuration())
                 : scope.sourceSet().visibleRoots();
             DocumentId extra = document != null && !includedSource(document, roots, scope, workspace.configuration())
                 ? request
@@ -189,7 +214,7 @@ public final class JavaWorkspaceAnalysisProvider implements AutoCloseable {
                     .filter(entry -> key.sameScope(entry.getKey()))
                     .max(Comparator.comparingLong(entry -> entry.getKey().workspace().revision()))
                     .map(Map.Entry::getValue).orElse(null);
-                result = build(workspace, extra, roots, scope, previous, check);
+                result = build(workspace, extra, roots, scope, previous, foreign, check);
                 publish(workspaces, key, result, check);
             }
 
@@ -206,6 +231,7 @@ public final class JavaWorkspaceAnalysisProvider implements AutoCloseable {
         Set<Path> roots,
         SourceContext scope,
         WorkspaceBuild previous,
+        Supplier<List<JvmDeclarationProvider>> foreign,
         Runnable check
     ) {
         WorkspaceConfigurationSnapshot configuration = workspace.configuration();
@@ -245,7 +271,8 @@ public final class JavaWorkspaceAnalysisProvider implements AutoCloseable {
         }
 
         JavaProjectSemanticIndex sources = builder.build();
-        JavaSymbolIndex binary = awaitBinaries(binaryLoad, check);
+        JavaSymbolIndex binary = withForeignDeclarations(awaitBinaries(binaryLoad, check), workspace, roots, foreign,
+            check);
         binary.attachedSourceTexts().forEach(texts::putIfAbsent);
         check.run();
         boolean sameBinaries = previous != null && previous.binary() == binary;
@@ -363,6 +390,64 @@ public final class JavaWorkspaceAnalysisProvider implements AutoCloseable {
         return load;
     }
 
+    /**
+     * Places other JVM languages' declarations ahead of a binary index, reusing the previous combination while the
+     * binary index and every provider's declarations are unchanged so dependent caches remain valid.
+     */
+    private JavaSymbolIndex withForeignDeclarations(
+        JavaSymbolIndex binary,
+        WorkspaceSnapshot workspace,
+        Set<Path> roots,
+        Supplier<List<JvmDeclarationProvider>> foreign,
+        Runnable check
+    ) {
+        List<JvmDeclarationProvider> providers = foreign.get();
+        if (providers.isEmpty())
+            return binary;
+
+        List<List<JvmClassDeclaration>> declared = new ArrayList<>();
+        for (JvmDeclarationProvider provider : providers) {
+            check.run();
+            try {
+                declared.add(provider.declarations(workspace, roots, check));
+            } catch (CancellationException exception) {
+                throw exception;
+            } catch (RuntimeException exception) {
+                Railroad.LOGGER.warn("Ignoring declarations of a JVM language that failed to describe its classes",
+                    exception);
+            }
+        }
+
+        ForeignCombination last = lastForeignCombination;
+        if (last != null && last.matches(binary, declared))
+            return last.combined();
+
+        List<JvmClassDeclaration> classes = declared.stream().flatMap(List::stream).toList();
+        JavaSymbolIndex combined = classes.isEmpty()
+            ? binary
+            : new CompositeJavaSymbolIndex(List.of(JavaForeignSymbolIndex.of(classes, check), binary));
+        lastForeignCombination = new ForeignCombination(binary, List.copyOf(declared), combined);
+        return combined;
+    }
+
+    private record ForeignCombination(
+        JavaSymbolIndex binary,
+        List<List<JvmClassDeclaration>> declared,
+        JavaSymbolIndex combined
+    ) {
+        private boolean matches(JavaSymbolIndex otherBinary, List<List<JvmClassDeclaration>> otherDeclared) {
+            if (binary != otherBinary || declared.size() != otherDeclared.size())
+                return false;
+
+            for (int i = 0; i < declared.size(); i++) {
+                if (declared.get(i) != otherDeclared.get(i))
+                    return false;
+            }
+
+            return true;
+        }
+    }
+
     private <K, V> void publish(Cache<K, V> cache, K key, V value, Runnable check) {
         synchronized (publicationLock) {
             check.run();
@@ -461,72 +546,32 @@ public final class JavaWorkspaceAnalysisProvider implements AutoCloseable {
 
         if (scope.sourceSet() != null)
             return document.uri().filePath()
-                .filter(path -> JavaSourceSets.of(configuration).visible(scope.sourceSet(), path)).isPresent();
+                .filter(path -> JvmSourceSets.of(configuration).visible(scope.sourceSet(), path)).isPresent();
 
-        return document.uri().filePath().map(path -> roots.stream()
-            .anyMatch(path.toAbsolutePath().normalize()::startsWith)).orElse(true);
-    }
-
-    private static Set<Path> sourceRoots(WorkspaceConfigurationSnapshot configuration) {
-        Set<Path> roots = new HashSet<>();
-        for (String module : configuration.moduleIds()) {
-            roots.addAll(sourceRoots(configuration, module));
-        }
-
-        return Set.copyOf(roots);
-    }
-
-    private static List<Path> sourceRoots(WorkspaceConfigurationSnapshot configuration, String module) {
-        String sources = configuration.settings().getOrDefault("module." + module + ".sources", "");
-        return sources.lines().filter(line -> !line.isBlank())
-            .map(line -> line.replaceFirst(":(?:test:)?generated=(?:true|false)$", ""))
-            .map(Path::of).map(path -> path.toAbsolutePath().normalize()).toList();
-    }
-
-    private static String moduleForPath(WorkspaceConfigurationSnapshot configuration, Path path) {
-        if (path == null)
-            return null;
-
-        Path file = path.toAbsolutePath().normalize();
-        String owner = null;
-        int bestSource = -1;
-        int bestDirectory = -1;
-        for (String module : configuration.moduleIds().stream().sorted().toList()) {
-            String prefix = "module." + module + ".";
-            Map<String, String> settings = configuration.settings();
-            if (!settings.containsKey(prefix + "classpath") && !settings.containsKey(prefix + "modulePath")
-                && !settings.containsKey(prefix + "dependencies"))
-                continue;
-
-            String directory = settings.get(prefix + "directory");
-            int directoryDepth = directory == null || directory.isBlank()
-                ? -1
-                : matchingDepth(file, Path.of(directory).toAbsolutePath().normalize());
-            int sourceDepth = sourceRoots(configuration, module).stream()
-                .mapToInt(root -> matchingDepth(file, root)).max().orElse(-1);
-            if (sourceDepth > bestSource || sourceDepth == bestSource && directoryDepth > bestDirectory) {
-                owner = module;
-                bestSource = sourceDepth;
-                bestDirectory = directoryDepth;
-            }
-        }
-
-        return owner;
-    }
-
-    private static int matchingDepth(Path file, Path root) {
-        return file.startsWith(root) ? root.getNameCount() : -1;
+        return document.uri().filePath().map(JvmSourceSets::lookupPath)
+            .map(path -> roots.stream().anyMatch(path::startsWith)).orElse(true);
     }
 
     /**
-     * Collects normalized, distinct binary roots in sorted module order, excluding workspace output directories.
-     * Within each module, compile classpath and module path roots retain their configured order.
+     * Collects the workspace's binary roots.
      *
      * @param configuration captured module settings
      * @return immutable ordered binary roots
+     * @see JvmSourceSets#classpath(WorkspaceConfigurationSnapshot, String)
      */
     public static List<Path> classpath(WorkspaceConfigurationSnapshot configuration) {
-        return classpath(configuration, null);
+        return JvmSourceSets.classpath(configuration, null);
+    }
+
+    /**
+     * Selects the workspace JDK home.
+     *
+     * @param configuration captured module settings
+     * @return absolute normalized JDK home
+     * @see JvmSourceSets#jdkHome(WorkspaceConfigurationSnapshot)
+     */
+    public static Path jdkHome(WorkspaceConfigurationSnapshot configuration) {
+        return JvmSourceSets.jdkHome(configuration);
     }
 
     /**
@@ -553,9 +598,9 @@ public final class JavaWorkspaceAnalysisProvider implements AutoCloseable {
         Path file,
         DocumentSnapshot document
     ) {
-        var sets = JavaSourceSets.of(configuration);
-        JavaSourceSets.Scope owner = sets.owner(file);
-        String module = owner == null ? moduleForPath(configuration, file) : owner.module();
+        var sets = JvmSourceSets.of(configuration);
+        JvmSourceSets.Scope owner = sets.owner(file);
+        String module = owner == null ? JvmSourceSets.module(configuration, file) : owner.module();
         if (module != null && (document == null || document.origin().provenance() != ProvenanceKind.ATTACHED_SOURCE))
             return new SourceContext(module, null, owner);
 
@@ -577,7 +622,7 @@ public final class JavaWorkspaceAnalysisProvider implements AutoCloseable {
      * @param archive binary owning an attached source, or null for a project source
      * @param sourceSet source set importing the archive, or null when unknown
      */
-    public record SourceContext(String module, Path archive, JavaSourceSets.Scope sourceSet) {
+    public record SourceContext(String module, Path archive, JvmSourceSets.Scope sourceSet) {
         /**
          * Creates a context without a known importing source set.
          *
@@ -610,7 +655,7 @@ public final class JavaWorkspaceAnalysisProvider implements AutoCloseable {
             if (sourceSet != null)
                 return sourceSet.classpath();
 
-            List<Path> roots = JavaWorkspaceAnalysisProvider.classpath(configuration, module);
+            List<Path> roots = JvmSourceSets.classpath(configuration, module);
             if (module == null || archive == null)
                 return roots;
 
@@ -628,56 +673,7 @@ public final class JavaWorkspaceAnalysisProvider implements AutoCloseable {
 
     private static String moduleForArchive(WorkspaceConfigurationSnapshot configuration, Path archive) {
         List<String> owners = configuration.moduleIds().stream()
-            .filter(module -> classpath(configuration, module).contains(archive)).sorted().toList();
+            .filter(module -> JvmSourceSets.classpath(configuration, module).contains(archive)).sorted().toList();
         return owners.size() == 1 ? owners.getFirst() : null;
-    }
-
-    private static List<Path> classpath(WorkspaceConfigurationSnapshot configuration, String selectedModule) {
-        Set<Path> roots = new LinkedHashSet<>();
-        Set<Path> outputs = new HashSet<>(JavaSourceSets.of(configuration).outputs());
-        for (String module : configuration.moduleIds()) {
-            for (String kind : List.of("output", "testOutput")) {
-                String output = configuration.settings().get("module." + module + "." + kind);
-                if (output != null && !output.isBlank()) {
-                    outputs.add(Path.of(output).toAbsolutePath().normalize());
-                }
-            }
-        }
-
-        List<String> modules = selectedModule == null
-            ? configuration.moduleIds().stream().sorted().toList()
-            : List.of(selectedModule);
-        for (String module : modules) {
-            String prefix = "module." + module + ".";
-            Map<String, String> settings = configuration.settings();
-            List<String> kinds = settings.containsKey(prefix + "classpath")
-                || settings.containsKey(prefix + "modulePath")
-                    ? List.of("classpath", "modulePath")
-                    : List.of("dependencies");
-            for (String kind : kinds) {
-                String value = settings.get(prefix + kind);
-                if (value != null) {
-                    value.lines().filter(line -> !line.isBlank()).map(Path::of)
-                        .map(path -> path.toAbsolutePath().normalize()).filter(path -> !outputs.contains(path))
-                        .forEach(roots::add);
-                }
-            }
-        }
-
-        return List.copyOf(roots);
-    }
-
-    /**
-     * Selects the first configured JDK home in sorted module order, then the Gradle or running JDK.
-     *
-     * @param configuration captured module settings
-     * @return absolute normalized JDK home
-     */
-    public static Path jdkHome(WorkspaceConfigurationSnapshot configuration) {
-        String home = configuration.moduleIds().stream().sorted()
-            .map(module -> configuration.settings().get("module." + module + ".jdkHome"))
-            .filter(Objects::nonNull).filter(value -> !value.isBlank()).findFirst()
-            .orElse(configuration.settings().get("gradle.jdkHome"));
-        return home == null || home.isBlank() ? RUNNING_JDK : Path.of(home).toAbsolutePath().normalize();
     }
 }

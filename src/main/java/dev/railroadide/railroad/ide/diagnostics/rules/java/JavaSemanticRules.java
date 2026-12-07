@@ -63,6 +63,21 @@ public final class JavaSemanticRules {
         SemanticDiagnostic.Severity.ERROR,
         "Cannot resolve type '%s'");
     /**
+     * Diagnostic rule for a concrete type that leaves inherited abstract methods unimplemented.
+     */
+    public static final JavaSemanticRule MISSING_METHOD_IMPLEMENTATIONS = new JavaSemanticRule(
+        "SEM_MISSING_METHOD_IMPLEMENTATIONS",
+        SemanticDiagnostic.Severity.ERROR,
+        "'%s' must implement the inherited methods %s");
+    /**
+     * Diagnostic rule for a class, or one of its constructors, that implicitly calls a superclass constructor
+     * without parameters when the superclass has no accessible one.
+     */
+    public static final JavaSemanticRule NO_DEFAULT_SUPER_CONSTRUCTOR = new JavaSemanticRule(
+        "SEM_NO_DEFAULT_SUPER_CONSTRUCTOR",
+        SemanticDiagnostic.Severity.ERROR,
+        "There is no default constructor available in '%s'");
+    /**
      * Diagnostic rule for a {@code var} initializer referring to its own variable.
      */
     public static final JavaSemanticRule SELF_REFERENCING_VAR = new JavaSemanticRule(
@@ -332,22 +347,6 @@ public final class JavaSemanticRules {
         "SEM_ASSERTION_CAN_BE_REPLACED_WITH_IF_STATEMENT",
         SemanticDiagnostic.Severity.INFO,
         "Assertion can be replaced with an 'if' statement for better error handling");
-    /**
-     * Diagnostic rule with message template:
-     * {@code Feature envy: '%s' mostly manipulates '%s' instead of its own data. Consider moving the work into '%s'.}.
-     */
-    public static final JavaSemanticRule FEATURE_ENVY_MANIPULATE = new JavaSemanticRule(
-        "SEM_FEATURE_ENVY_MANIPULATE",
-        SemanticDiagnostic.Severity.INFO,
-        "Feature envy: '%s' mostly manipulates '%s' instead of its own data. Consider moving the work into '%s'.");
-    /**
-     * Diagnostic rule with message template:
-     * {@code Feature envy: '%s' is tightly coupled to '%s's data; delegate the logic to '%s' or a DTO.}.
-     */
-    public static final JavaSemanticRule FEATURE_ENVY_TIGHTLY_COUPLED = new JavaSemanticRule(
-        "SEM_FEATURE_ENVY_TIGHTLY_COUPLED",
-        SemanticDiagnostic.Severity.INFO,
-        "Feature envy: '%s' is tightly coupled to '%s's data; delegate the logic to '%s' or a DTO.");
     /**
      * Diagnostic rule with message template: {@code Constructor calls overridable method '%s'.}.
      */

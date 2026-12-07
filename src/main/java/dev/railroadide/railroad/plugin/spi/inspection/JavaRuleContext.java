@@ -1628,6 +1628,18 @@ public final class JavaRuleContext implements LanguageRuleContext {
     }
 
     /**
+     * Checks whether a type name can be used as written at a reference in this compilation unit.
+     *
+     * @param name type name without type arguments or array suffixes
+     * @param usageSite syntax node where the name is used
+     * @return whether the name denotes an in-scope type or type parameter
+     */
+    public boolean isTypeNameInScope(String name, SyntaxNode usageSite) {
+        return isTypeParameterNameInScope(name, usageSite)
+            || isResolvableType(resolveQualifiedTypeName(name, usageSite));
+    }
+
+    /**
      * Resolves a type spelling using known types, local declarations, imports, and the current package. Type arguments
      * and array suffixes are removed; unmatched spellings are retained.
      *
@@ -1696,7 +1708,7 @@ public final class JavaRuleContext implements LanguageRuleContext {
         }
 
         for (ImportEntry entry : importEntries()) {
-            if (entry.isStatic() || entry.isWildcard())
+            if (entry.isWildcard())
                 continue;
 
             if (simpleName.equals(entry.importedName())) {
@@ -1725,7 +1737,7 @@ public final class JavaRuleContext implements LanguageRuleContext {
         }
 
         for (ImportEntry entry : importEntries()) {
-            if (entry.isStatic() || !entry.isWildcard())
+            if (!entry.isWildcard())
                 continue;
 
             String imported = entry.ownerName() + "." + simpleName;
@@ -2119,7 +2131,40 @@ public final class JavaRuleContext implements LanguageRuleContext {
         if (ownerQualifiedName == null || ownerQualifiedName.isBlank())
             return true;
 
-        int modifiers = symbolModifiers(symbol);
+        return isMemberAccessible(ownerQualifiedName, symbolModifiers(symbol), usageSite, null);
+    }
+
+    /**
+     * Checks whether an indexed field is accessible at a usage site.
+     *
+     * @param field field to inspect
+     * @param usageSite syntax node where access occurs
+     * @return whether access is permitted by the field's visibility
+     */
+    public boolean isFieldAccessible(FieldDescriptor field, SyntaxNode usageSite) {
+        return isMemberAccessible(field.ownerQualifiedName(), field.modifiers(), usageSite, null);
+    }
+
+    /**
+     * Checks whether an indexed method can be referenced from the qualifying type.
+     *
+     * @param method method to inspect
+     * @param usageSite syntax node where access occurs
+     * @param qualifierType the type of the reference qualifier
+     * @return whether access is permitted by the method's visibility
+     */
+    public boolean isMethodAccessible(MethodDescriptor method, SyntaxNode usageSite, String qualifierType) {
+        SyntaxNode qualifier = usageSite.children().getFirst();
+        String receiverType = qualifier.kind().equals(JavaSyntaxKinds.SUPER_EXPRESSION) ? null : qualifierType;
+        return isMemberAccessible(method.ownerQualifiedName(), method.modifiers(), usageSite, receiverType);
+    }
+
+    private boolean isMemberAccessible(
+        String ownerQualifiedName,
+        int modifiers,
+        SyntaxNode usageSite,
+        @Nullable String receiverType
+    ) {
         if (Modifier.isPublic(modifiers))
             return true;
 
@@ -2138,7 +2183,6 @@ public final class JavaRuleContext implements LanguageRuleContext {
                 return true;
 
             SyntaxNode receiver = unwrapTransparentExpression(explicitReceiver(usageSite));
-            String receiverType = null;
             for (SyntaxNode current = usageSite; current != null; current = current.parent().orElse(null)) {
                 Symbol enclosing = declaredSymbol(current).filter(candidate -> isTypeSymbol(candidate.kind()))
                     .orElse(null);
@@ -2146,8 +2190,8 @@ public final class JavaRuleContext implements LanguageRuleContext {
                 if (currentType == null || !isSubtype(currentType, ownerQualifiedName))
                     continue;
 
-                if (Modifier.isStatic(modifiers) || receiver == null
-                    || JavaSyntaxKinds.SUPER_EXPRESSION.id().equals(receiver.kind().id()))
+                if (Modifier.isStatic(modifiers) || receiver == null && receiverType == null
+                    || receiver != null && JavaSyntaxKinds.SUPER_EXPRESSION.id().equals(receiver.kind().id()))
                     return true;
 
                 if (receiverType == null) {
@@ -3191,6 +3235,9 @@ public final class JavaRuleContext implements LanguageRuleContext {
             modifiers |= NON_SEALED_MODIFIER;
         }
 
+        if (JavaSyntaxKinds.ENUM_CONSTANT.equals(declaration.kind()))
+            return modifiers | Modifier.PUBLIC | Modifier.STATIC | Modifier.FINAL;
+
         Symbol ownerSymbol = ownerQualifiedName(symbol).flatMap(this::localTypeSymbol).orElse(null);
         if ((symbol.kind() == JavaSymbolKind.FIELD || symbol.kind() == JavaSymbolKind.METHOD)
             && ownerSymbol != null
@@ -3199,6 +3246,9 @@ public final class JavaRuleContext implements LanguageRuleContext {
             if ("JAVA_INTERFACE_DECLARATION".equals(ownerKindId)
                 || "JAVA_ANNOTATION_TYPE_DECLARATION".equals(ownerKindId)) {
                 modifiers |= Modifier.PUBLIC;
+                if (symbol.kind() == JavaSymbolKind.FIELD) {
+                    modifiers |= Modifier.STATIC | Modifier.FINAL;
+                }
             }
         }
 
@@ -3397,7 +3447,68 @@ public final class JavaRuleContext implements LanguageRuleContext {
         return List.copyOf(argumentTypes);
     }
 
-    private List<MethodDescriptor> constructorDescriptorsForType(String ownerQualifiedTypeName) {
+    /**
+     * Finds constructors that can be referenced with {@code Type::new}, including a source class's default
+     * constructor.
+     *
+     * @param owner name of the type to construct
+     * @param usageSite syntax node where the constructor reference occurs
+     * @return constructors that the reference can name
+     */
+    public List<MethodDescriptor> referenceConstructors(String owner, SyntaxNode usageSite) {
+        Symbol local = localTypeSymbol(owner).orElse(null);
+        ClassStub stub = local == null ? availableClassStubsByQualifiedName().get(owner) : null;
+        int modifiers = typeModifiers(owner);
+        SymbolKind kind = local == null ? null : local.kind();
+        if (local == null && stub == null && symbolIndex != null) {
+            for (JavaProjectSemanticIndex.SymbolDescriptor symbol : symbolIndex.lookupQualifiedName(owner)) {
+                checkActive();
+                if (!isTypeSymbol(symbol.kind()))
+                    continue;
+
+                kind = symbol.kind();
+                if (symbol.descriptor() != null) {
+                    SymbolMetadata metadata = symbol.descriptor().metadata();
+                    modifiers = switch (metadata.visibility()) {
+                        case "public" -> Modifier.PUBLIC;
+                        case "protected" -> Modifier.PROTECTED;
+                        case "private" -> Modifier.PRIVATE;
+                        default -> 0;
+                    };
+
+                    if (metadata.modifiers().contains("abstract")) {
+                        modifiers |= Modifier.ABSTRACT;
+                    }
+                }
+
+                break;
+            }
+        }
+
+        if (Modifier.isAbstract(modifiers) || (modifiers & Opcodes.ACC_ENUM) != 0
+            || (stub == null && kind != JavaSymbolKind.CLASS && kind != JavaSymbolKind.RECORD))
+            return List.of();
+
+        List<MethodDescriptor> constructors = constructorDescriptorsForType(owner);
+        if (constructors.isEmpty() && stub == null && kind == JavaSymbolKind.CLASS) {
+            constructors = List.of(new MethodDescriptor(owner, "<init>", List.of(), List.of(),
+                new DeclaredType(owner, List.of()), List.of(), modifiers, null, null));
+        }
+
+        boolean samePackage = currentPackageName().equals(packageNameOfType(owner));
+        return constructors.stream()
+            .filter(constructor -> !Modifier.isProtected(constructor.modifiers()) || samePackage)
+            .filter(constructor -> isMemberAccessible(owner, constructor.modifiers(), usageSite, null))
+            .toList();
+    }
+
+    /**
+     * Returns the known constructor declarations of a type, including implicit source constructors.
+     *
+     * @param ownerQualifiedTypeName qualified name of the type to construct
+     * @return constructor descriptors, or an empty list when unavailable
+     */
+    public List<MethodDescriptor> constructorDescriptorsForType(String ownerQualifiedTypeName) {
         List<MethodDescriptor> constructors = new ArrayList<>();
 
         Symbol localType = localTypeSymbol(ownerQualifiedTypeName).orElse(null);
@@ -3411,14 +3522,22 @@ public final class JavaRuleContext implements LanguageRuleContext {
                     return;
 
                 SyntaxNode ctorDeclaration = symbol.declaration().orElse(null);
-                if (ctorDeclaration == null || !JAVA_CONSTRUCTOR_DECLARATION.equals(ctorDeclaration.kind().id()))
+                if (ctorDeclaration == null || !JAVA_CONSTRUCTOR_DECLARATION.equals(ctorDeclaration.kind().id())
+                    && !JAVA_RECORD_COMPACT_CONSTRUCTOR.equals(ctorDeclaration.kind().id()))
                     return;
 
                 constructors.add(sourceConstructorDescriptor(ownerQualifiedTypeName, symbol, ctorDeclaration));
             }));
 
-            if (constructors.isEmpty() && localType.kind() == JavaSymbolKind.RECORD) {
-                constructors.add(implicitRecordConstructorDescriptor(ownerQualifiedTypeName, declaration));
+            if (localType.kind() == JavaSymbolKind.RECORD) {
+                MethodDescriptor canonical = implicitRecordConstructorDescriptor(ownerQualifiedTypeName, declaration);
+                if (constructors.stream().noneMatch(ctor -> ctor.parameterTypes().equals(canonical.parameterTypes()))) {
+                    constructors.add(canonical);
+                }
+            } else if (constructors.isEmpty() && localType.kind() == JavaSymbolKind.CLASS) {
+                constructors.add(new MethodDescriptor(ownerQualifiedTypeName, "<init>", List.of(), List.of(),
+                    new DeclaredType(ownerQualifiedTypeName, List.of()), List.of(),
+                    sourceSymbolModifiers(localType, declaration), null, null));
             }
 
             return List.copyOf(constructors);
@@ -3460,10 +3579,10 @@ public final class JavaRuleContext implements LanguageRuleContext {
         SyntaxNode declaration
     ) {
         List<Type> parameterTypes = new ArrayList<>();
-        SyntaxNode parameterList = directChild(declaration, JAVA_PARAMETER_LIST);
+        SyntaxNode parameterList = JavaSourceSymbolIds.parameterList(declaration);
         if (parameterList != null) {
             for (SyntaxNode child : parameterList.children()) {
-                if (!JAVA_PARAMETER.equals(child.kind().id()))
+                if (!JAVA_PARAMETER.equals(child.kind().id()) && !JAVA_RECORD_COMPONENT.equals(child.kind().id()))
                     continue;
 
                 SyntaxNode typeRef = directChild(child, JAVA_TYPE_REFERENCE);
@@ -3497,7 +3616,8 @@ public final class JavaRuleContext implements LanguageRuleContext {
                     continue;
 
                 SyntaxNode typeRef = directChild(child, JAVA_TYPE_REFERENCE);
-                parameterTypes.add(semanticTypeFromTypeReference(typeRef));
+                Type type = semanticTypeFromTypeReference(typeRef);
+                parameterTypes.add(hasTokenKind(child, JavaTokenType.ELLIPSIS) ? new JavaTypes.ArrayType(type) : type);
             }
         }
 
@@ -3789,7 +3909,11 @@ public final class JavaRuleContext implements LanguageRuleContext {
     public boolean isVariableArityMethod(MethodDescriptor method) {
         SyntaxNode declaration = method.declaration();
         if (declaration != null) {
-            SyntaxNode parameters = directChild(declaration, JAVA_PARAMETER_LIST);
+            SyntaxNode parameters = JavaSourceSymbolIds.parameterList(declaration);
+            if (parameters == null && "<init>".equals(method.name())) {
+                parameters = directChild(declaration, JAVA_RECORD_HEADER);
+            }
+
             return parameters != null && hasTokenKind(parameters, JavaTokenType.ELLIPSIS);
         }
 
@@ -4041,6 +4165,7 @@ public final class JavaRuleContext implements LanguageRuleContext {
         List<FieldDescriptor> out,
         Set<String> visited
     ) {
+        checkActive();
         if (!visited.add(ownerQualifiedTypeName))
             return;
 
@@ -4100,7 +4225,13 @@ public final class JavaRuleContext implements LanguageRuleContext {
         return binary;
     }
 
-    private List<FieldDescriptor> fieldDescriptorsForType(String ownerQualifiedTypeName) {
+    /**
+     * Looks up fields declared by a type in the current source, project sources, or binary classes.
+     *
+     * @param ownerQualifiedTypeName the qualified name of the declaring type
+     * @return known field descriptors for that type
+     */
+    public List<FieldDescriptor> fieldDescriptorsForType(String ownerQualifiedTypeName) {
         List<FieldDescriptor> source = declaredFieldsByOwner().get(ownerQualifiedTypeName);
         if (source != null)
             return source;
@@ -4115,6 +4246,7 @@ public final class JavaRuleContext implements LanguageRuleContext {
 
         List<FieldDescriptor> fields = new ArrayList<>();
         for (FieldStub field : stub.fields()) {
+            checkActive();
             fields.add(new FieldDescriptor(
                 ownerQualifiedTypeName,
                 field.name(),
@@ -4205,7 +4337,9 @@ public final class JavaRuleContext implements LanguageRuleContext {
     }
 
     private FieldDescriptor sourceFieldDescriptor(String ownerQualifiedName, Symbol symbol, SyntaxNode declaration) {
-        Type type = declaredTypeOfVariable(declaration);
+        Type type = JavaSyntaxKinds.ENUM_CONSTANT.equals(declaration.kind())
+            ? new DeclaredType(ownerQualifiedName, List.of())
+            : declaredTypeOfVariable(declaration);
         return new FieldDescriptor(
             ownerQualifiedName,
             symbol.simpleName(),

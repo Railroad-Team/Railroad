@@ -7,6 +7,8 @@ import com.google.gson.JsonPrimitive;
 import dev.railroadide.railroad.Railroad;
 import dev.railroadide.railroad.Services;
 import dev.railroadide.railroad.config.ConfigHandler;
+import dev.railroadide.railroad.gradle.model.GradleBuildModel;
+import dev.railroadide.railroad.gradle.model.GradleModelListener;
 import dev.railroadide.railroad.gradle.project.GradleManager;
 import dev.railroadide.railroad.ide.IDESetup;
 import dev.railroadide.railroad.ide.debug.DebuggingManager;
@@ -51,6 +53,7 @@ import java.nio.file.Path;
 import java.util.*;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 /**
@@ -68,6 +71,7 @@ public class RailroadProject implements Project {
     private final StringProperty id = new SimpleStringProperty();
     private final ObservableSet<Facet<?>> facets = FXCollections.observableSet();
     private volatile CompletableFuture<Void> facetDiscovery = CompletableFuture.completedFuture(null);
+    private final AtomicBoolean watchingGradleModel = new AtomicBoolean();
     private final StringProperty description = new SimpleStringProperty();
     private final ObjectProperty<License> license = new SimpleObjectProperty<>();
     @Getter
@@ -206,31 +210,68 @@ public class RailroadProject implements Project {
     private void discoverFacets() {
         var ready = new CompletableFuture<Void>();
         facetDiscovery = ready;
-        FacetManager.scan(this).thenAccept(discoveredFacets -> Platform.runLater(() -> {
-            try {
-                this.facets.clear();
-                for (Facet<?> facet : discoveredFacets) {
-                    if (facet != null) {
-                        this.facets.add(facet);
-                    } else {
-                        Railroad.LOGGER.warn("Discovered null facet for project: {}", getPathString());
+        CompletableFuture.runAsync(this::watchGradleModel).thenCompose(_ -> FacetManager.scan(this))
+            .thenAccept(discoveredFacets -> Platform.runLater(() -> {
+                try {
+                    this.facets.clear();
+                    for (Facet<?> facet : discoveredFacets) {
+                        if (facet != null) {
+                            this.facets.add(facet);
+                        } else {
+                            Railroad.LOGGER.warn("Discovered null facet for project: {}", getPathString());
+                        }
                     }
+
+                    for (Facet<?> facet : this.facets) {
+                        Railroad.EVENT_BUS.publish(new FacetDetectedEvent(this, facet));
+                    }
+
+                    ready.complete(null);
+                } catch (Throwable exception) {
+                    ready.completeExceptionally(exception);
+                    Railroad.LOGGER.error("Failed to apply facets for project: {}", getPathString(), exception);
+                }
+            })).exceptionally(ex -> {
+                ready.completeExceptionally(ex);
+                Railroad.LOGGER.error("Failed to discover facets for project: {}", getPathString(), ex);
+                return null;
+            });
+    }
+
+    /**
+     * Rescans the facets after every Gradle import, because mod facets describe resolved dependencies.
+     */
+    private void watchGradleModel() {
+        if (!gradleManager.isGradleProject() || !watchingGradleModel.compareAndSet(false, true))
+            return;
+
+        try {
+            gradleManager.getGradleModelService().addListener(new GradleModelListener() {
+                @Override
+                public void modelReloadStarted() {
                 }
 
-                for (Facet<?> facet : this.facets) {
-                    Railroad.EVENT_BUS.publish(new FacetDetectedEvent(this, facet));
+                @Override
+                public void modelReloadSucceeded(GradleBuildModel model) {
+                    FacetManager.scan(RailroadProject.this)
+                        .thenAccept(discovered -> Platform.runLater(() -> updateFacets(discovered)));
                 }
 
-                ready.complete(null);
-            } catch (Throwable exception) {
-                ready.completeExceptionally(exception);
-                Railroad.LOGGER.error("Failed to apply facets for project: {}", getPathString(), exception);
-            }
-        })).exceptionally(ex -> {
-            ready.completeExceptionally(ex);
-            Railroad.LOGGER.error("Failed to discover facets for project: {}", getPathString(), ex);
-            return null;
-        });
+                @Override
+                public void modelReloadFailed(Throwable error) {
+                }
+            });
+        } catch (RuntimeException exception) {
+            watchingGradleModel.set(false);
+            Railroad.LOGGER.error("Failed to watch the Gradle model of project: {}", getPathString(), exception);
+        }
+    }
+
+    private void updateFacets(Collection<Facet<?>> discovered) {
+        List<Facet<?>> changed = discovered.stream().filter(facet -> !facets.contains(facet)).toList();
+        facets.removeIf(facet -> !discovered.contains(facet));
+        facets.addAll(changed);
+        changed.forEach(facet -> Railroad.EVENT_BUS.publish(new FacetDetectedEvent(this, facet)));
     }
 
     /**

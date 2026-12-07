@@ -129,6 +129,21 @@ public final class IDEMenuBarFactory {
         var findPreviousItem = CommandMenuItems.create(EditCommands.FIND_PREVIOUS,
             () -> CommandContext.forProject(project, menuBar));
 
+        var toggleLineCommentItem = CommandMenuItems.create(Commands.TOGGLE_LINE_COMMENT,
+            () -> CommandContext.withArgument(project, menuBar, Commands.activeCodeEditor()));
+        var toggleBlockCommentItem = CommandMenuItems.create(Commands.TOGGLE_BLOCK_COMMENT,
+            () -> CommandContext.withArgument(project, menuBar, Commands.activeCodeEditor()));
+        var duplicateLinesItem = CommandMenuItems.create(Commands.DUPLICATE_LINES,
+            () -> CommandContext.withArgument(project, menuBar, Commands.activeCodeEditor()));
+        var deleteLinesItem = CommandMenuItems.create(Commands.DELETE_LINES,
+            () -> CommandContext.withArgument(project, menuBar, Commands.activeCodeEditor()));
+        var moveLinesUpItem = CommandMenuItems.create(Commands.MOVE_LINES_UP,
+            () -> CommandContext.withArgument(project, menuBar, Commands.activeCodeEditor()));
+        var moveLinesDownItem = CommandMenuItems.create(Commands.MOVE_LINES_DOWN,
+            () -> CommandContext.withArgument(project, menuBar, Commands.activeCodeEditor()));
+        var joinLinesItem = CommandMenuItems.create(Commands.JOIN_LINES,
+            () -> CommandContext.withArgument(project, menuBar, Commands.activeCodeEditor()));
+
         LocalizedMenu toolWindowsMenu = createToolWindowsMenu(project, menuBar, workspaceActions);
 
         var navigateBackItem = CommandMenuItems.create(Commands.NAVIGATE_BACK,
@@ -264,6 +279,14 @@ public final class IDEMenuBarFactory {
             cutItem,
             copyItem,
             pasteItem,
+            new SeparatorMenuItem(),
+            toggleLineCommentItem,
+            toggleBlockCommentItem,
+            duplicateLinesItem,
+            deleteLinesItem,
+            moveLinesUpItem,
+            moveLinesDownItem,
+            joinLinesItem,
             new SeparatorMenuItem(),
             findItem,
             replaceItem,

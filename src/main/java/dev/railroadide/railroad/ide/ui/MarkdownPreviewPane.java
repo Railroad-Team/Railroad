@@ -2,6 +2,7 @@ package dev.railroadide.railroad.ide.ui;
 
 import dev.railroadide.railroad.Railroad;
 import dev.railroadide.railroad.Services;
+import dev.railroadide.railroad.command.Command;
 import dev.railroadide.railroad.command.CommandButtons;
 import dev.railroadide.railroad.command.CommandContext;
 import dev.railroadide.railroad.command.CommandMenuItems;
@@ -11,15 +12,16 @@ import dev.railroadide.railroad.ide.ui.codeeditor.TextEditorPane;
 import dev.railroadide.railroad.plugin.spi.editor.*;
 import dev.railroadide.railroad.plugin.spi.dto.Project;
 import dev.railroadide.railroad.project.data.ProjectDataStore;
-import dev.railroadide.railroad.settings.Settings;
 import dev.railroadide.railroad.theme.ThemeManager;
 import dev.railroadide.railroad.ui.RRButton;
-import dev.railroadide.railroad.ui.RRHBox;
 import dev.railroadide.railroad.ui.RRTextField;
+import dev.railroadide.railroad.ui.RRToggleButton;
 import dev.railroadide.railroad.ui.RRVBox;
+import dev.railroadide.railroad.ui.localized.LocalizedLabel;
+import dev.railroadide.railroad.ui.localized.LocalizedMenuItem;
+import dev.railroadide.railroad.ui.localized.LocalizedTooltip;
 import dev.railroadide.railroad.ui.styling.ButtonSize;
 import dev.railroadide.railroad.ui.styling.ButtonVariant;
-import dev.railroadide.railroad.window.DialogBuilder;
 import dev.railroadide.railroad.window.WindowBuilder;
 import dev.railroadide.railroad.utility.javafx.JavaFXUtils;
 import io.github.raghultech.markdown.javafx.preview.MarkdownWebView;
@@ -27,22 +29,28 @@ import javafx.application.Platform;
 import javafx.beans.binding.Bindings;
 import javafx.beans.property.ObjectProperty;
 import javafx.beans.property.SimpleObjectProperty;
+import javafx.beans.value.ChangeListener;
 import javafx.beans.value.ObservableValue;
-import javafx.geometry.Insets;
+import javafx.geometry.Orientation;
 import javafx.geometry.Pos;
 import javafx.geometry.Side;
 import javafx.event.EventHandler;
 import javafx.scene.Node;
+import javafx.scene.Scene;
 import javafx.scene.control.*;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
-import javafx.scene.input.ScrollEvent;
+import javafx.scene.layout.Background;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
+import javafx.scene.paint.Color;
 import javafx.scene.web.WebView;
-import javafx.stage.Stage;
+import javafx.stage.Modality;
+import javafx.stage.StageStyle;
 import lombok.Getter;
+import org.fxmisc.flowless.VirtualizedScrollPane;
 import org.kordamp.ikonli.Ikon;
 import org.kordamp.ikonli.fontawesome6.FontAwesomeBrands;
 import org.kordamp.ikonli.fontawesome6.FontAwesomeSolid;
@@ -52,11 +60,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Base64;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
@@ -94,20 +104,21 @@ public class MarkdownPreviewPane extends RRVBox implements AutoCloseable {
     private final List<SelectionObserver> selectionObservers = new ArrayList<>();
     private final TextEditorAccess textEditorAccess = new MarkdownTextAccess();
     private EventHandler<KeyEvent> sourceKeyHandler;
-    private EventHandler<ScrollEvent> sourceScrollHandler;
+    private ChangeListener<Double> sourceScrollListener;
+    private VirtualizedScrollPane<TextEditorPane> sourceViewport;
     private MarkdownLayoutType currentLayout;
     private String renderedText;
 
     private WebView webViewPane;
 
-    private final HBox topRow;
+    private final HBox toolbar;
     private final HBox markdownButtons;
-    private final HBox switchButtons;
+    private final Map<MarkdownLayoutType, RRToggleButton> layoutButtons = new EnumMap<>(MarkdownLayoutType.class);
+    private final Region themeColors = new Region();
 
     private final Project project;
-    private final BiConsumer<String, String> themeListener;
 
-    private int scrollAmount;
+    private double scrollAmount;
 
     private final ObjectProperty<TextEditorPane> editor = new SimpleObjectProperty<>();
 
@@ -134,7 +145,12 @@ public class MarkdownPreviewPane extends RRVBox implements AutoCloseable {
                 return;
 
             textEditorPane.removeEventFilter(KeyEvent.KEY_PRESSED, sourceKeyHandler);
-            textEditorPane.removeEventFilter(ScrollEvent.SCROLL, sourceScrollHandler);
+            textEditorPane.estimatedScrollYProperty().removeListener(sourceScrollListener);
+            if (sourceViewport != null) {
+                sourceViewport.removeContent();
+                sourceViewport = null;
+            }
+
             editor.setValue(null);
         }
 
@@ -146,7 +162,6 @@ public class MarkdownPreviewPane extends RRVBox implements AutoCloseable {
 
         List.copyOf(snapshotObservers).forEach(SnapshotObserver::close);
         List.copyOf(selectionObservers).forEach(SelectionObserver::close);
-        Settings.THEME.removeListener(themeListener);
         if (webViewPane != null) {
             webViewPane.getEngine().load(null);
         }
@@ -472,32 +487,24 @@ public class MarkdownPreviewPane extends RRVBox implements AutoCloseable {
         renderedText = loaded == null ? "" : loaded;
         preview = new MarkdownWebView(renderedText, Railroad.getHostServicess());
 
+        getStyleClass().add("markdown-editor");
         markdownButtons = createMarkdownButtons();
         HBox.setHgrow(markdownButtons, Priority.ALWAYS);
-        switchButtons = createViewButtons();
+        toolbar = new HBox(markdownButtons, createViewButtons());
+        toolbar.getStyleClass().add("editor-toolbar");
+        toolbar.setMinHeight(Region.USE_PREF_SIZE);
 
-        topRow = new RRHBox(markdownButtons, switchButtons);
-
+        themeColors.getStyleClass().add("markdown-theme-colors");
+        themeColors.setManaged(false);
+        themeColors.backgroundProperty().addListener((_, _, background) -> applyThemeColors(background));
         preview.setDarkMode(ThemeManager.getTheme().contains("dark"));
-
-        themeListener = (_, newThemeName) -> preview.setDarkMode(newThemeName.contains("dark"));
-        Settings.THEME.addListener(themeListener);
 
         ProjectDataStore dataStore = project.getDataStore();
 
         Optional<MarkdownLayout> markdownLayout = dataStore.readJson(MARKDOWN_LAYOUT_LOCATION, MarkdownLayout.class);
 
         MarkdownLayout layout = markdownLayout.orElseGet(() -> new MarkdownLayout(DEFAULT_MARKDOWN_LAYOUT));
-        currentLayout = layout.layoutType();
-        markdownButtons.setVisible(layout.layoutType() != MarkdownLayoutType.PREVIEW);
-
-        Node pane = switch (layout.layoutType()) {
-            case MarkdownLayoutType.CODE -> codeView();
-            case MarkdownLayoutType.PREVIEW -> previewView();
-            default -> splitView();
-        };
-
-        showContent(pane, topRow);
+        switchLayout(layout.layoutType());
     }
 
     /**
@@ -559,8 +566,8 @@ public class MarkdownPreviewPane extends RRVBox implements AutoCloseable {
         };
 
         newTextEditorPane.addEventFilter(KeyEvent.KEY_PRESSED, sourceKeyHandler);
-        sourceScrollHandler = _ -> scrollAmount = (int) newTextEditorPane.getEstimatedScrollY();
-        newTextEditorPane.addEventFilter(ScrollEvent.SCROLL, sourceScrollHandler);
+        sourceScrollListener = (_, _, offset) -> scrollAmount = offset;
+        newTextEditorPane.estimatedScrollYProperty().addListener(sourceScrollListener);
         List.copyOf(selectionObservers).forEach(SelectionObserver::bindSource);
         queuePublishedRefresh();
 
@@ -570,7 +577,7 @@ public class MarkdownPreviewPane extends RRVBox implements AutoCloseable {
     }
 
     private SplitPane splitView() {
-        var splitPane = new SplitPane(codeView(), previewView());
+        var splitPane = new SplitPane(sourceView(), previewView());
         // ensure divider is applied after layout to avoid a 0 width child
         Platform.runLater(() -> {
             if (closed)
@@ -581,6 +588,15 @@ public class MarkdownPreviewPane extends RRVBox implements AutoCloseable {
         });
 
         return splitPane;
+    }
+
+    private VirtualizedScrollPane<TextEditorPane> sourceView() {
+        TextEditorPane source = codeView();
+        if (sourceViewport == null) {
+            sourceViewport = new VirtualizedScrollPane<>(source);
+        }
+
+        return sourceViewport;
     }
 
     private WebView previewView() {
@@ -596,66 +612,97 @@ public class MarkdownPreviewPane extends RRVBox implements AutoCloseable {
             throw new IllegalStateException("Markdown view is closed");
 
         currentLayout = layoutType;
-        getChildren().clear();
+        layoutButtons.get(layoutType).setSelected(true);
+        markdownButtons.setVisible(layoutType != MarkdownLayoutType.PREVIEW);
 
+        getChildren().clear();
         Node pane = switch (layoutType) {
-            case CODE -> codeView();
+            case CODE -> sourceView();
             case PREVIEW -> previewView();
             case SPLIT -> splitView();
         };
 
-        markdownButtons.setVisible(layoutType != MarkdownLayoutType.PREVIEW);
-        getChildren().addAll(topRow, pane);
+        getChildren().addAll(toolbar, pane, themeColors);
         VBox.setVgrow(pane, Priority.ALWAYS);
     }
 
-    private void showContent(Node content, HBox topRow) {
-        getChildren().clear();
-        getChildren().addAll(topRow, content);
-        VBox.setVgrow(content, Priority.ALWAYS);
+    private void applyThemeColors(Background background) {
+        if (background == null || background.getFills().size() != 5)
+            return;
+
+        List<Color> colors = background.getFills().stream().map(fill -> (Color) fill.getFill()).toList();
+        preview.getWebView().setPageFill(colors.getFirst());
+        String css = """
+            body { background: %1$s !important; color: %2$s !important; }
+            a { color: %3$s !important; }
+            h1, pre, th, td, .copy-button { border-color: %4$s !important; }
+            blockquote { border-color: %3$s !important; background: %5$s !important; }
+            :not(pre) > code, pre, .hljs, th, .copy-button { background: %5$s !important; }
+            .copy-button { color: %2$s !important; }
+            hr { background: %4$s !important; }
+            """.formatted(colors.stream().map(MarkdownPreviewPane::cssColor).toArray());
+        preview.getWebView().getEngine().setUserStyleSheetLocation("data:text/css;charset=utf-8;base64,"
+            + Base64.getEncoder().encodeToString(css.getBytes(StandardCharsets.UTF_8)));
+
+        boolean dark = colors.getFirst().getBrightness() < 0.5;
+        if (preview.getisDarkMode() != dark) {
+            preview.setDarkMode(dark);
+        }
+    }
+
+    private static String cssColor(Color color) {
+        return "rgba(%d, %d, %d, %s)".formatted(Math.round(color.getRed() * 255),
+            Math.round(color.getGreen() * 255), Math.round(color.getBlue() * 255), color.getOpacity());
     }
 
     private void restoreEditorScroll() {
         TextEditorPane textEditorPane = getMarkdownEditorPane();
         if (textEditorPane != null) {
+            double offset = scrollAmount;
             Platform.runLater(() -> {
                 if (!closed && !textEditorPane.isEditorClosed()) {
-                    textEditorPane.scrollToPixel(0, scrollAmount);
+                    textEditorPane.scrollToPixel(0, offset);
                 }
             });
         }
     }
 
     private HBox createViewButtons() {
-        Button codeView = createButton(FontAwesomeSolid.CODE);
-        Button splitView = createButton(FontAwesomeSolid.COLUMNS);
-        Button previewView = createButton(FontAwesomeBrands.MARKDOWN);
+        var group = new ToggleGroup();
+        return new HBox(
+            createLayoutButton(MarkdownLayoutType.CODE, MarkdownCommands.CODE, FontAwesomeSolid.CODE, "code", group),
+            createLayoutButton(MarkdownLayoutType.SPLIT, MarkdownCommands.SPLIT, FontAwesomeSolid.COLUMNS, "split",
+                group),
+            createLayoutButton(MarkdownLayoutType.PREVIEW, MarkdownCommands.PREVIEW, FontAwesomeBrands.MARKDOWN,
+                "preview", group));
+    }
 
-        var switchButtons = new RRHBox(codeView, splitView, previewView);
-        switchButtons.setAlignment(Pos.TOP_RIGHT);
-
-        CommandButtons.bind(codeView, MarkdownCommands.CODE,
-            () -> CommandContext.withArgument(project, this, this));
-
-        CommandButtons.bind(splitView, MarkdownCommands.SPLIT,
-            () -> CommandContext.withArgument(project, this, this));
-
-        CommandButtons.bind(previewView, MarkdownCommands.PREVIEW,
-            () -> CommandContext.withArgument(project, this, this));
-
-        return switchButtons;
+    private RRToggleButton createLayoutButton(
+        MarkdownLayoutType type,
+        Command<MarkdownPreviewPane> command,
+        Ikon icon,
+        String name,
+        ToggleGroup group
+    ) {
+        var button = new RRToggleButton("", icon);
+        button.setSquare(true);
+        button.setVariant(ButtonVariant.GHOST);
+        button.setButtonSize(ButtonSize.SMALL);
+        button.setTooltip(new LocalizedTooltip("railroad.markdown.layout." + name));
+        button.getStyleClass().add("icon-button");
+        button.setToggleGroup(group);
+        CommandButtons.bind(button, command, () -> CommandContext.withArgument(project, this, this));
+        layoutButtons.put(type, button);
+        return button;
     }
 
     private HBox createMarkdownButtons() {
-        Button headingButton = createButton(FontAwesomeSolid.HEADING);
-
+        RRButton headingButton = createButton(FontAwesomeSolid.HEADING, "heading");
         var headingMenu = new ContextMenu();
-
-        int[] headingFontSizes = {32, 24, 18, 16, 13, 10};
-
         for (int level = 1; level <= 6; level++) {
-            CustomMenuItem item = createMenuItem(level, headingFontSizes, headingMenu);
-
+            var item = new LocalizedMenuItem("railroad.markdown.toolbar.heading_" + level);
+            CommandMenuItems.bind(item, MarkdownCommands.heading(level),
+                () -> CommandContext.withArgument(project, this, this));
             headingMenu.getItems().add(item);
         }
 
@@ -667,74 +714,43 @@ public class MarkdownPreviewPane extends RRVBox implements AutoCloseable {
             }
         });
 
-        Button boldButton = createButton(FontAwesomeSolid.BOLD);
-        setButtonOnAction(boldButton, "**", "**");
-        Button italicButton = createButton(FontAwesomeSolid.ITALIC);
-        setButtonOnAction(italicButton, "_", "_");
-
-        Button quoteButton = createButton(FontAwesomeSolid.QUOTE_LEFT);
-        setButtonOnAction(quoteButton, "> ");
-        Button codeButton = createButton(FontAwesomeSolid.CODE);
-        setButtonOnAction(codeButton, "`", "`");
-        Button linkButton = createButton(FontAwesomeSolid.LINK);
-        setButtonOnAction(linkButton, "[", "](url)");
-
-        Button unorderedListButton = createButton(FontAwesomeSolid.LIST_UL);
-        setButtonOnAction(unorderedListButton, "- ");
-        Button orderedListButton = createButton(FontAwesomeSolid.LIST_OL);
-        setButtonOnAction(orderedListButton, "1. ");
-
-        Button taskListButton = createButton(FontAwesomeSolid.TASKS);
-        setButtonOnAction(taskListButton, "- [ ]");
-
-        Button horizontalRuleButton = createButton(FontAwesomeSolid.MINUS);
-        setButtonOnAction(horizontalRuleButton, "---");
-
-        Button strikethroughButton = createButton(FontAwesomeSolid.STRIKETHROUGH);
-        setButtonOnAction(strikethroughButton, "~~", "~~");
-
-        Button codeBlockButton = createButton(FontAwesomeSolid.CODE);
-        setButtonOnAction(codeBlockButton, "```", "```");
-
-        Button imageButton = createButton(FontAwesomeSolid.IMAGE);
-        CommandButtons.bind(imageButton, MarkdownCommands.IMAGE,
-            () -> CommandContext.withArgument(project, this, this));
-
-        return new RRHBox(headingButton, boldButton, italicButton, quoteButton, codeButton, linkButton,
-            unorderedListButton, orderedListButton, taskListButton, horizontalRuleButton, strikethroughButton,
-            codeBlockButton, imageButton);
+        return new HBox(
+            headingButton,
+            createInsertionButton(FontAwesomeSolid.BOLD, "bold", "**"),
+            createInsertionButton(FontAwesomeSolid.ITALIC, "italic", "_"),
+            createInsertionButton(FontAwesomeSolid.STRIKETHROUGH, "strikethrough", "~~"),
+            new Separator(Orientation.VERTICAL),
+            createInsertionButton(FontAwesomeSolid.LIST_UL, "unordered_list", "- "),
+            createInsertionButton(FontAwesomeSolid.LIST_OL, "ordered_list", "1. "),
+            createInsertionButton(FontAwesomeSolid.TASKS, "task_list", "- [ ]"),
+            new Separator(Orientation.VERTICAL),
+            createInsertionButton(FontAwesomeSolid.QUOTE_LEFT, "quote", "> "),
+            createInsertionButton(FontAwesomeSolid.CODE, "code", "`"),
+            createInsertionButton(FontAwesomeSolid.FILE_CODE, "code_block", "```"),
+            createInsertionButton(FontAwesomeSolid.MINUS, "horizontal_rule", "---"),
+            new Separator(Orientation.VERTICAL),
+            createInsertionButton(FontAwesomeSolid.LINK, "link", "["),
+            createCommandButton(FontAwesomeSolid.IMAGE, "image", MarkdownCommands.IMAGE));
     }
 
-    private CustomMenuItem createMenuItem(int level, int[] headingFontSizes, ContextMenu headingMenu) {
-        String labelText = "H" + level;
-
-        var preview = new Label(labelText);
-        preview.getStyleClass().add("markdown-preview-heading-label");
-        preview.setStyle("-fx-font-size: " + headingFontSizes[level - 1] + "px;");
-
-        var item = new CustomMenuItem(preview, true);
-
-        CommandMenuItems.bind(item, MarkdownCommands.heading(level),
-            () -> CommandContext.withArgument(project, this, this));
-
-        return item;
+    private RRButton createInsertionButton(Ikon icon, String name, String prefix) {
+        return createCommandButton(icon, name, MarkdownCommands.insertion(prefix));
     }
 
-    private Button createButton(Ikon icon) {
-        var button = new RRButton("", icon);
-        button.setSquare(true);
-        button.setRounded(false);
+    private RRButton createCommandButton(Ikon icon, String name, Command<MarkdownPreviewPane> command) {
+        RRButton button = createButton(icon, name);
+        CommandButtons.bind(button, command, () -> CommandContext.withArgument(project, this, this));
         return button;
     }
 
-    private void setButtonOnAction(Button button, String prefix) {
-        CommandButtons.bind(button, MarkdownCommands.insertion(prefix),
-            () -> CommandContext.withArgument(project, this, this));
-    }
-
-    private void setButtonOnAction(Button button, String prefix, String postfix) {
-        CommandButtons.bind(button, MarkdownCommands.insertion(prefix),
-            () -> CommandContext.withArgument(project, this, this));
+    private static RRButton createButton(Ikon icon, String name) {
+        var button = new RRButton("", icon);
+        button.setSquare(true);
+        button.setVariant(ButtonVariant.GHOST);
+        button.setButtonSize(ButtonSize.SMALL);
+        button.setTooltip(new LocalizedTooltip("railroad.markdown.toolbar." + name));
+        button.getStyleClass().add("icon-button");
+        return button;
     }
 
     /**
@@ -744,11 +760,6 @@ public class MarkdownPreviewPane extends RRVBox implements AutoCloseable {
      */
     public void applyLayout(MarkdownLayoutType layoutType) {
         switchLayout(layoutType);
-        showContent(switch (layoutType) {
-            case CODE -> codeView();
-            case SPLIT -> splitView();
-            case PREVIEW -> previewView();
-        }, topRow);
         project.getDataStore().writeJson(MARKDOWN_LAYOUT_LOCATION, new MarkdownLayout(layoutType));
     }
 
@@ -774,93 +785,53 @@ public class MarkdownPreviewPane extends RRVBox implements AutoCloseable {
     }
 
     /**
-     * Opens the existing image-insertion dialog.
+     * Opens the image-insertion dialog.
      */
     public void imageDialog() {
-        var altTextField = new RRTextField("railroad.markdown.image_dialog.image_alt_text", FontAwesomeSolid.IMAGE);
-        var uriTextField = new RRTextField("railroad.markdown.image_dialog.image_uri_prompt", FontAwesomeSolid.LINK);
+        var title = new LocalizedLabel("railroad.markdown.image_dialog.heading");
+        title.getStyleClass().add("create-file-title");
+        var header = new VBox(title);
+        header.getStyleClass().add("create-file-header");
 
-        altTextField.setPrefColumnCount(42);
-        uriTextField.setPrefColumnCount(42);
-        altTextField.getStyleClass().add("markdown-image-dialog-field");
-        uriTextField.getStyleClass().add("markdown-image-dialog-field");
-
+        var altText = new RRTextField();
         TextEditorPane currentEditor = getMarkdownEditorPane();
         if (currentEditor != null && !currentEditor.getSelectedText().isBlank()) {
-            altTextField.setText(currentEditor.getSelectedText());
+            altText.setText(currentEditor.getSelectedText());
         }
 
-        var form = new RRVBox(22, altTextField, uriTextField);
-        form.getStyleClass().add("markdown-image-dialog-form");
-        form.setPadding(new Insets(22, 32, 22, 32));
+        var altTextLabel = new LocalizedLabel("railroad.markdown.image_dialog.image_alt_text");
+        altTextLabel.setLabelFor(altText);
+        var uri = new RRTextField();
+        var uriLabel = new LocalizedLabel("railroad.markdown.image_dialog.image_uri_prompt");
+        uriLabel.setLabelFor(uri);
 
-        var cancelButton = new RRButton("railroad.generic.cancel");
-        var insertButton = new RRButton("railroad.markdown.image_dialog.insert", FontAwesomeSolid.IMAGE);
-
-        createDialogButtons(cancelButton, insertButton, uriTextField, altTextField);
-
-        var dialog = WindowBuilder.createDialog(
-            "railroad.markdown.image_dialog.heading",
-            DialogBuilder.create()
-                .title("railroad.markdown.image_dialog.heading")
-                .contentNode(form)
-                .buttons(cancelButton, insertButton)
-                .submitOnEnter(false));
-        Platform.runLater(() -> {
-            addNodeStyles(dialog);
-            dialog.getScene().getRoot().applyCss();
-            dialog.getScene().getRoot().layout();
-            dialog.sizeToScene();
-        });
-    }
-
-    private static void addNodeStyles(Stage dialog) {
-        Node title = dialog.getScene().lookup(".alert-title");
-        if (title != null) {
-            title.getStyleClass().add("markdown-image-dialog-title");
-        }
-
-        Node header = dialog.getScene().lookup(".alert-header");
-        if (header != null) {
-            header.getStyleClass().add("markdown-image-dialog-header");
-        }
-
-        Node buttons = dialog.getScene().lookup(".alert-buttons");
-        if (buttons != null) {
-            buttons.getStyleClass().add("markdown-image-dialog-buttons");
-        }
-    }
-
-    private void createDialogButtons(
-        RRButton cancelButton,
-        RRButton insertButton,
-        RRTextField uriTextField,
-        RRTextField altTextField
-    ) {
-        insertButton.setVariant(ButtonVariant.PRIMARY);
-        insertButton.setButtonSize(ButtonSize.LARGE);
-        insertButton.getStyleClass().add("markdown-image-dialog-button");
-        insertButton.setDefaultButton(true);
-        insertButton.disableProperty().bind(Bindings.createBooleanBinding(
-            () -> uriTextField.getText().trim().isEmpty(),
-            uriTextField.textProperty()));
-
-        cancelButton.setVariant(ButtonVariant.SECONDARY);
-        cancelButton.setButtonSize(ButtonSize.LARGE);
-        cancelButton.getStyleClass().add("markdown-image-dialog-button");
-
-        cancelButton.setOnAction(_ -> {
-            if (insertButton.getScene().getWindow() instanceof Stage stage) {
-                stage.close();
-            }
+        RRButton cancel = RRButton.secondary("railroad.generic.cancel");
+        cancel.setCancelButton(true);
+        cancel.setOnAction(_ -> cancel.getScene().getWindow().hide());
+        RRButton insert = RRButton.primary("railroad.markdown.image_dialog.insert");
+        insert.setDefaultButton(true);
+        insert.disableProperty().bind(Bindings.createBooleanBinding(() -> uri.getText().isBlank(),
+            uri.textProperty()));
+        insert.setOnAction(_ -> {
+            insertMarkdownImage(altText.getText(), uri.getText());
+            insert.getScene().getWindow().hide();
         });
 
-        insertButton.setOnAction(_ -> {
-            insertMarkdownImage(altTextField.getText(), uriTextField.getText());
-            if (insertButton.getScene().getWindow() instanceof Stage stage) {
-                stage.close();
-            }
-        });
+        var footer = new HBox(8, cancel, insert);
+        footer.getStyleClass().add("create-file-footer");
+        footer.setAlignment(Pos.CENTER_RIGHT);
+
+        var form = new VBox(header, new VBox(6, altTextLabel, altText), new VBox(6, uriLabel, uri), footer);
+        form.getStyleClass().add("create-file-dialog");
+        WindowBuilder.create()
+            .title("railroad.markdown.image_dialog.heading", true)
+            .stageStyle(StageStyle.UTILITY)
+            .owner(getScene().getWindow())
+            .modality(Modality.WINDOW_MODAL)
+            .resizable(false)
+            .scene(new Scene(form))
+            .build();
+        (altText.getText().isBlank() ? altText : uri).requestFocus();
     }
 
     private void insertMarkdownImage(String altText, String uri) {

@@ -1,10 +1,12 @@
 package dev.railroadide.railroad.command;
 
+import com.kodedu.terminalfx.Terminal;
 import dev.railroadide.railroad.Services;
 import dev.railroadide.railroad.ide.projectexplorer.ProjectExplorerPane;
-import dev.railroadide.railroad.ide.ui.codeeditor.TextEditorPane;
+import dev.railroadide.railroad.ide.ui.NbtViewerPane;
 import dev.railroadide.railroad.ide.ui.codeeditor.find.EditorFindHost;
 import dev.railroadide.railroad.ide.ui.editor.EditorTab;
+import dev.railroadide.railroad.ide.ui.setup.TerminalFactory;
 import dev.railroadide.railroad.settings.keybinds.KeybindData;
 import dev.railroadide.railroad.ui.id.UIIds;
 import javafx.scene.Node;
@@ -12,7 +14,9 @@ import javafx.scene.control.TextInputControl;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyCombination;
+import org.fxmisc.richtext.GenericStyledArea;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 
@@ -30,7 +34,10 @@ public final class EditCommands {
     /**
      * Redoes the last undone edit in the focused text input.
      */
-    public static final Command<Void> REDO = register("redo", KeyCode.Y);
+    public static final Command<Void> REDO = register("redo", KeyCode.Y,
+        new KeybindData(KeyCode.Z, new KeyCombination.Modifier[]{KeyCombination.SHORTCUT_DOWN,
+            KeyCombination.SHIFT_DOWN}));
+
     /**
      * Cuts the current selection.
      */
@@ -92,7 +99,7 @@ public final class EditCommands {
 
     private static String selectedText(CommandContext<?> context) {
         return switch (target(context)) {
-            case TextEditorPane editor -> editor.getSelectedText();
+            case GenericStyledArea<?, ?, ?> text -> text.getSelectedText();
             case TextInputControl text -> text.getSelectedText();
             case null, default -> null;
         };
@@ -121,23 +128,42 @@ public final class EditCommands {
             ? context.source()
             : context.source().getScene().getFocusOwner();
         for (Node node = focus; node != null; node = node.getParent()) {
-            if (node instanceof TextInputControl || node instanceof TextEditorPane
-                || node instanceof ProjectExplorerPane)
+            if (node instanceof TextInputControl || node instanceof GenericStyledArea<?, ?, ?>
+                || node instanceof Terminal || node instanceof ProjectExplorerPane || node instanceof NbtViewerPane)
                 return node;
         }
 
-        return Services.EDITOR_TAB_MANAGER.activeTab().map(t -> (Node) t.view().activeEditor()).orElse(null);
+        return Services.EDITOR_TAB_MANAGER.activeTab().map(t -> (Node) t.findHost().editingSurface()).orElse(null);
     }
 
-    private static Command<Void> register(String action, KeyCode key) {
+    private static Command<Void> register(String action, KeyCode key, KeybindData... alternatives) {
+        List<KeybindData> keys = new ArrayList<>();
+        keys.add(new KeybindData(key, new KeyCombination.Modifier[]{KeyCombination.SHORTCUT_DOWN}));
+
+        keys.addAll(List.of(alternatives));
         return CommandRegistry.register(new Command<>("railroad:edit_" + action,
             "railroad.menu.edit." + action, c -> enabled(action, target(c)),
-            c -> execute(action, target(c), c),
-            List.of(new KeybindData(key, new KeyCombination.Modifier[]{KeyCombination.SHORTCUT_DOWN})), Void.class));
+            c -> execute(action, target(c), c), List.copyOf(keys), Void.class));
     }
 
     private static boolean enabled(String action, Node target) {
+        if (target instanceof Terminal terminal)
+            return action.equals("paste") && TerminalFactory.canPasteClipboard(terminal);
+
+        if (target instanceof NbtViewerPane viewer)
+            return switch (action) {
+                case "undo" -> viewer.canUndo();
+                case "redo" -> viewer.canRedo();
+                case "cut" -> viewer.canCutSelected();
+                case "copy" -> viewer.canCopySelected();
+                case "paste" -> viewer.canPaste();
+                default -> false;
+            };
+
         if (target instanceof ProjectExplorerPane pane) {
+            if (action.equals("undo") || action.equals("redo"))
+                return pane.canStepWorkspaceHistory(action.equals("redo"));
+
             Command<ExplorerTarget> command = explorerCommand(action);
             return command != null && command.canExecute(CommandContext.withArgument(null, pane, pane.commandTarget()));
         }
@@ -152,7 +178,7 @@ public final class EditCommands {
                 default -> false;
             };
 
-        if (target instanceof TextEditorPane text)
+        if (target instanceof GenericStyledArea<?, ?, ?> text)
             return switch (action) {
                 case "undo" -> text.isEditable() && text.isUndoAvailable();
                 case "redo" -> text.isEditable() && text.isRedoAvailable();
@@ -175,9 +201,23 @@ public final class EditCommands {
     }
 
     private static void execute(String action, Node target, CommandContext<Void> context) {
-        if (target instanceof ProjectExplorerPane pane) {
-            CommandDispatcher.execute(explorerCommand(action),
-                CommandContext.withArgument(context.project(), pane, pane.commandTarget()));
+        if (target instanceof Terminal terminal) {
+            TerminalFactory.pasteClipboard(terminal);
+        } else if (target instanceof NbtViewerPane viewer) {
+            switch (action) {
+                case "undo" -> viewer.undo();
+                case "redo" -> viewer.redo();
+                case "cut" -> viewer.cutSelected();
+                case "copy" -> viewer.copySelected(false);
+                case "paste" -> viewer.paste();
+            }
+        } else if (target instanceof ProjectExplorerPane pane) {
+            if (action.equals("undo") || action.equals("redo")) {
+                pane.stepWorkspaceHistory(action.equals("redo"));
+            } else {
+                CommandDispatcher.execute(explorerCommand(action),
+                    CommandContext.withArgument(context.project(), pane, pane.commandTarget()));
+            }
         } else if (target instanceof TextInputControl text) {
             switch (action) {
                 case "undo" -> text.undo();
@@ -186,7 +226,7 @@ public final class EditCommands {
                 case "copy" -> text.copy();
                 case "paste" -> text.paste();
             }
-        } else if (target instanceof TextEditorPane text) {
+        } else if (target instanceof GenericStyledArea<?, ?, ?> text) {
             switch (action) {
                 case "undo" -> text.undo();
                 case "redo" -> text.redo();

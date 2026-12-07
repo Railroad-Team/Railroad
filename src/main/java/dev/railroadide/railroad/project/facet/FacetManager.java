@@ -3,13 +3,17 @@ package dev.railroadide.railroad.project.facet;
 import dev.railroadide.railroad.Railroad;
 import dev.railroadide.railroad.plugin.spi.dto.Project;
 import dev.railroadide.railroad.project.facet.data.FabricFacetData;
+import dev.railroadide.railroad.project.facet.data.ForgeFacetData;
 import dev.railroadide.railroad.project.facet.data.GradleFacetData;
 import dev.railroadide.railroad.project.facet.data.JavaFacetData;
 import dev.railroadide.railroad.project.facet.data.MavenFacetData;
+import dev.railroadide.railroad.project.facet.data.NeoforgeFacetData;
 import dev.railroadide.railroad.project.facet.detector.FabricFacetDetector;
+import dev.railroadide.railroad.project.facet.detector.ForgeFacetDetector;
 import dev.railroadide.railroad.project.facet.detector.GradleFacetDetector;
 import dev.railroadide.railroad.project.facet.detector.JavaFacetDetector;
 import dev.railroadide.railroad.project.facet.detector.MavenFacetDetector;
+import dev.railroadide.railroad.project.facet.detector.NeoforgeFacetDetector;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.*;
@@ -72,6 +76,24 @@ public class FacetManager {
             .description("Fabric modding platform support")
             .build(),
         new FabricFacetDetector());
+    /**
+     * The facet type for Minecraft Forge modding platform support.
+     */
+    public static final FacetType<ForgeFacetData> FORGE = registerFacet(
+        new FacetType.Builder<>("forge", ForgeFacetData.class)
+            .name("Forge")
+            .description("Minecraft Forge modding platform support")
+            .build(),
+        new ForgeFacetDetector());
+    /**
+     * The facet type for NeoForge modding platform support.
+     */
+    public static final FacetType<NeoforgeFacetData> NEOFORGE = registerFacet(
+        new FacetType.Builder<>("neoforge", NeoforgeFacetData.class)
+            .name("NeoForge")
+            .description("NeoForge modding platform support")
+            .build(),
+        new NeoforgeFacetDetector());
 
     private FacetManager() {
         throw new UnsupportedOperationException("FacetManager is a utility class and cannot be instantiated");

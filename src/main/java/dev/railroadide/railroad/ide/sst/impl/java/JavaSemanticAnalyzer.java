@@ -22,6 +22,7 @@ import dev.railroadide.railroad.ide.sst.syntax.api.SyntaxNode;
 import dev.railroadide.railroad.ide.sst.syntax.api.SyntaxToken;
 import dev.railroadide.railroad.ide.sst.syntax.api.SyntaxTree;
 import dev.railroadide.railroad.plugin.spi.inspection.JavaRuleContext;
+import dev.railroadide.railroad.utility.NameMatcher;
 import org.jetbrains.annotations.Nullable;
 
 import java.nio.file.Path;
@@ -29,6 +30,7 @@ import java.util.*;
 import java.util.concurrent.CancellationException;
 import java.util.stream.Collectors;
 import java.lang.reflect.Modifier;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import org.objectweb.asm.Opcodes;
 import dev.railroadide.railroad.ide.sst.project.BinaryStubPublication;
@@ -395,9 +397,21 @@ public final class JavaSemanticAnalyzer {
         @Nullable JavaSymbolIndex projectIndex,
         Runnable activityCheck
     ) {
+        return performAnalysis(syntaxTree, includeResolutionAndTypes, projectDeclarationsOnly, projectIndex,
+            activityCheck, null);
+    }
+
+    private static SemanticModel performAnalysis(
+        SyntaxTree syntaxTree,
+        boolean includeResolutionAndTypes,
+        boolean projectDeclarationsOnly,
+        @Nullable JavaSymbolIndex projectIndex,
+        Runnable activityCheck,
+        @Nullable Consumer<NameResolver> afterResolution
+    ) {
         try {
             return analyzeTree(syntaxTree, includeResolutionAndTypes, projectDeclarationsOnly, projectIndex,
-                activityCheck);
+                activityCheck, afterResolution);
         } catch (StackOverflowError error) {
             // Very deep trees, such as long string concatenations, outgrow the recursive analysis passes.
             Railroad.LOGGER.warn("Skipped semantic analysis of {}: its syntax tree is nested too deeply",
@@ -411,7 +425,8 @@ public final class JavaSemanticAnalyzer {
         boolean includeResolutionAndTypes,
         boolean projectDeclarationsOnly,
         @Nullable JavaSymbolIndex projectIndex,
-        Runnable activityCheck
+        Runnable activityCheck,
+        @Nullable Consumer<NameResolver> afterResolution
     ) {
         Runnable checkpoint = new ActivityCheckpoint(activityCheck);
         checkpoint.run();
@@ -427,7 +442,10 @@ public final class JavaSemanticAnalyzer {
         }
 
         if (includeResolutionAndTypes) {
-            resolveNamesAndTypes(context, syntaxTree.root());
+            NameResolver resolver = resolveNamesAndTypes(context, syntaxTree.root());
+            if (afterResolution != null) {
+                afterResolution.accept(resolver);
+            }
         }
 
         checkpoint.run();
@@ -445,6 +463,119 @@ public final class JavaSemanticAnalyzer {
         context.poll();
         resolver.resolveDeferredCallables(root);
         return resolver;
+    }
+
+    /**
+     * Captures semantic facts and the receiver's type-variable bounds for member completion.
+     *
+     * @param tree parsed Java source
+     * @param receiver expression preceding the completion dot
+     * @param index captured Java symbols, or {@code null} for the runtime library
+     * @param check cooperative request activity check
+     * @return semantic facts and the bounds that supply members for a type-variable receiver
+     */
+    public static MemberCompletionAnalysis analyzeMemberCompletion(
+        SyntaxTree tree,
+        SyntaxNode receiver,
+        @Nullable JavaSymbolIndex index,
+        Runnable check
+    ) {
+        List<String> bounds = new ArrayList<>();
+        SemanticModel model = performAnalysis(tree, true, false, index, check, resolver -> {
+            Type type = resolver.context.inferredType(receiver);
+            if (type == null || type.kind() != JavaTypes.Kind.TYPE_VARIABLE)
+                return;
+
+            bounds.addAll(resolver.qualifiedTypeVariableBounds(type.displayName(), receiver));
+            if (bounds.isEmpty()) {
+                bounds.addAll(resolver.qualifiedResolvedReceiverTypeVariableBounds(receiver, receiver));
+            }
+
+            if (bounds.isEmpty()) {
+                bounds.add("java.lang.Object");
+            }
+        });
+
+        return new MemberCompletionAnalysis(model, List.copyOf(bounds));
+    }
+
+    /**
+     * Captures semantic facts and the visible locals and parameters for a name expression.
+     *
+     * @param tree parsed Java source
+     * @param usage name expression being completed
+     * @param prefix typed identifier prefix
+     * @param index captured Java symbols, or {@code null} for the runtime library
+     * @param check cooperative request activity check
+     * @return semantic facts and local variable names with their type labels
+     */
+    public static ValueCompletionAnalysis analyzeValueCompletion(
+        SyntaxTree tree,
+        SyntaxNode usage,
+        String prefix,
+        @Nullable JavaSymbolIndex index,
+        Runnable check
+    ) {
+        Map<String, String> variables = new LinkedHashMap<>();
+        SemanticModel model = performAnalysis(tree, true, false, index, check, resolver -> {
+            for (Scope scope = resolver.context.scopeFor(usage); scope != null; scope = scope.parent().orElse(null)) {
+                for (Map.Entry<String, List<Symbol>> entry : scope.snapshotDeclarations().entrySet()) {
+                    resolver.context.poll();
+                    String name = entry.getKey();
+                    if (!NameMatcher.matches(prefix, name) || "_".equals(name) || variables.containsKey(name))
+                        continue;
+
+                    for (Symbol symbol : entry.getValue()) {
+                        if (symbol.kind() != JavaSymbolKind.LOCAL_VARIABLE && symbol.kind() != JavaSymbolKind.PARAMETER)
+                            continue;
+
+                        SyntaxNode declaration = symbol.declaration().orElse(null);
+                        if (declaration == null || declaration.end() > usage.start()
+                            || declaration.kind().equals(JavaSyntaxKinds.RECORD_COMPONENT)
+                                && !inCompactConstructorOf(usage, declaration))
+                            continue;
+
+                        Type type = resolver.typeOfResolvedSymbol(symbol);
+                        variables.put(name, type.kind() == JavaTypes.Kind.UNKNOWN ? "" : type.displayName());
+                        break;
+                    }
+                }
+            }
+        });
+
+        return new ValueCompletionAnalysis(model, Collections.unmodifiableMap(variables));
+    }
+
+    /**
+     * Returns whether a usage is inside the compact constructor of the record declaring a component, where the
+     * component is an implicit parameter.
+     */
+    private static boolean inCompactConstructorOf(SyntaxNode usage, SyntaxNode component) {
+        SyntaxNode record = component.parent().flatMap(SyntaxNode::parent).orElse(null);
+        for (SyntaxNode node = usage.parent().orElse(null); node != null; node = node.parent().orElse(null)) {
+            if (node.kind().equals(JavaSyntaxKinds.RECORD_COMPACT_CONSTRUCTOR))
+                return node.parent().flatMap(SyntaxNode::parent).orElse(null) == record;
+        }
+
+        return false;
+    }
+
+    /**
+     * The semantic model and visible local variable types used for value completion.
+     *
+     * @param model semantic facts for the source being completed
+     * @param localTypes visible local names and their type labels, with an empty label for unknown types
+     */
+    public record ValueCompletionAnalysis(SemanticModel model, Map<String, String> localTypes) {
+    }
+
+    /**
+     * The semantic model and receiver type bounds used for member completion.
+     *
+     * @param model semantic facts for the source being completed
+     * @param receiverBounds qualified bounds for a type-variable receiver, or empty for other receivers
+     */
+    public record MemberCompletionAnalysis(SemanticModel model, List<String> receiverBounds) {
     }
 
     /**
@@ -532,6 +663,62 @@ public final class JavaSemanticAnalyzer {
         return List.copyOf(overloads.values());
     }
 
+    /**
+     * Finds lambda arities for the empty final slot of a partially entered constructor or method call.
+     *
+     * @param tree parsed Java source
+     * @param arguments argument list with an empty slot at the end
+     * @param index captured Java symbols
+     * @param check checks cancellation
+     * @return distinct arities of compatible functional interface parameters
+     */
+    public static List<Integer> lambdaArgumentArities(
+        SyntaxTree tree,
+        SyntaxNode arguments,
+        @Nullable JavaSymbolIndex index,
+        Runnable check
+    ) {
+        SyntaxNode call = arguments.parent().orElse(null);
+        if (call == null || !call.kind().equals(JavaSyntaxKinds.METHOD_INVOCATION_EXPRESSION)
+            && !call.kind().equals(JavaSyntaxKinds.CLASS_INSTANCE_CREATION_EXPRESSION))
+            return List.of();
+
+        int slot = (int) arguments.children().stream()
+            .filter(child -> child.kind().equals(JavaSyntaxKinds.tokenKind(JavaTokenType.COMMA))).count();
+        Set<Integer> arities = new TreeSet<>();
+        performAnalysis(tree, true, false, index, check, resolver -> {
+            List<Type> typed = resolver.inferArgumentTypes(arguments);
+            if (typed.size() != slot)
+                return;
+
+            for (NameResolver.MemberCandidate candidate : resolver.signatureCandidates(call)) {
+                resolver.context.poll();
+                List<Type> parameters = candidate.parameterTypes();
+                if (parameters.isEmpty() || slot >= parameters.size() && !candidate.variableArity())
+                    continue;
+
+                boolean expanded = candidate.variableArity() && slot >= parameters.size() - 1;
+                Type target = parameters.get(Math.min(slot, parameters.size() - 1));
+                if (expanded && target instanceof JavaTypes.ArrayType array) {
+                    target = array.componentType();
+                }
+
+                List<Integer> cost = slot >= parameters.size()
+                    ? resolver.applicabilityCost(parameters, typed, true)
+                    : resolver.applicabilityCost(parameters.subList(0, slot), typed, false);
+                if (cost == null)
+                    continue;
+
+                FunctionalShape shape = resolver.functionalShape(target, new HashSet<>());
+                if (shape != null) {
+                    arities.add(shape.arity());
+                }
+            }
+        });
+
+        return List.copyOf(arities);
+    }
+
     private static List<String> parameterTypes(SignatureHelp help) {
         return help.parameters().stream().map(SignatureHelp.ParameterInfo::type).toList();
     }
@@ -564,7 +751,7 @@ public final class JavaSemanticAnalyzer {
         private final Map<String, List<Type>> projectMethodParameterTypesByKey = new LinkedHashMap<>();
         private final Map<String, Boolean> projectVariableArityByKey = new LinkedHashMap<>();
         private final Map<String, List<JavaRuleContext.MethodDescriptor>> projectSourceMethodsByOwner = new LinkedHashMap<>();
-        private final Map<String, Map<String, Type>> projectRecordAccessorTypesByOwner = new LinkedHashMap<>();
+        private final Map<String, Map<String, RecordComponent>> projectRecordComponentsByOwner = new LinkedHashMap<>();
         private final Set<SyntaxNode> contextualInferenceInProgress = Collections
             .newSetFromMap(new IdentityHashMap<>());
         private TypeResolver resolvedExpressionTypeResolver;
@@ -984,9 +1171,22 @@ public final class JavaSemanticAnalyzer {
 
                 result = signature.returnType() == null ? owner : signature.returnType().displayName();
             } else if (symbol instanceof SyntheticMemberSymbol member) {
-                for (Type type : member.parameterTypes()) {
-                    parameters
-                        .add(new SignatureHelp.ParameterInfo(type.displayName(), "arg" + parameters.size(), false));
+                Map<String, RecordComponent> components = constructor && !member.parameterTypes().isEmpty()
+                    ? recordConstructorComponents(owner)
+                    : Map.of();
+                if (recordParameterTypes(components).equals(member.parameterTypes())) {
+                    components.forEach((name, component) -> {
+                        Type type = component.type();
+                        String label = component.varargs() && type instanceof JavaTypes.ArrayType array
+                            ? array.componentType().displayName() + "..."
+                            : type.displayName();
+                        parameters.add(new SignatureHelp.ParameterInfo(label, name, component.varargs()));
+                    });
+                } else {
+                    for (Type type : member.parameterTypes()) {
+                        parameters.add(new SignatureHelp.ParameterInfo(type.displayName(), "arg" + parameters.size(),
+                            false));
+                    }
                 }
 
                 result = member.valueType().displayName();
@@ -1085,7 +1285,7 @@ public final class JavaSemanticAnalyzer {
             if (name == null)
                 return List.of();
 
-            List<MemberCandidate> candidates = new ArrayList<MemberCandidate>();
+            List<MemberCandidate> candidates = new ArrayList<>();
             while (enclosing != null) {
                 String owner = enclosing.qualifiedName().orElse(null);
                 if (owner != null) {
@@ -1380,7 +1580,7 @@ public final class JavaSemanticAnalyzer {
 
             ClassStub ownerStub = binaryClassStubsByQualifiedName.get(ownerQualifiedName);
             String ownerPackage = ownerStub == null ? packagePrefix(ownerQualifiedName) : ownerStub.packageName();
-            if (Objects.equals(context.currentPackageName, ownerPackage))
+            if (Objects.toString(context.currentPackageName, "").equals(ownerPackage))
                 return true;
 
             if (Modifier.isPrivate(modifiers)) {
@@ -3228,8 +3428,9 @@ public final class JavaSemanticAnalyzer {
             }
 
             if (!staticAccess) {
-                Type recordFieldType = projectRecordAccessorTypes(ownerQualifiedName).get(fieldName);
-                if (recordFieldType != null) {
+                RecordComponent component = projectRecordComponents(ownerQualifiedName).get(fieldName);
+                if (component != null) {
+                    Type recordFieldType = component.type();
                     Symbol field = new SyntheticMemberSymbol(
                         JavaSymbolKind.FIELD,
                         fieldName,
@@ -3342,9 +3543,10 @@ public final class JavaSemanticAnalyzer {
             if (hasExplicitConstructors && ownerType.kind() != JavaSymbolKind.RECORD)
                 return;
 
-            List<Type> parameterTypes = ownerType.kind() == JavaSymbolKind.RECORD
-                ? projectRecordCanonicalConstructorParameterTypes(ownerQualifiedName, ownerType.sourceFile())
-                : List.of();
+            Map<String, RecordComponent> components = ownerType.kind() == JavaSymbolKind.RECORD
+                ? projectRecordComponents(ownerQualifiedName)
+                : Map.of();
+            List<Type> parameterTypes = recordParameterTypes(components);
             if (out.stream().anyMatch(candidate -> ownerQualifiedName.equals(candidate.ownerQualifiedName())
                 && candidate.parameterTypes().equals(parameterTypes)))
                 return;
@@ -3362,7 +3564,7 @@ public final class JavaSemanticAnalyzer {
                 ownerQualifiedName,
                 false,
                 constructedType,
-                parameterTypes));
+                parameterTypes, components.values().stream().anyMatch(RecordComponent::varargs)));
         }
 
         private void collectBinaryFieldCandidates(
@@ -4049,10 +4251,11 @@ public final class JavaSemanticAnalyzer {
         }
 
         private @Nullable MemberCandidate projectRecordAccessorCandidate(String ownerQualifiedName, String methodName) {
-            Type valueType = projectRecordAccessorTypes(ownerQualifiedName).get(methodName);
-            if (valueType == null)
+            RecordComponent component = projectRecordComponents(ownerQualifiedName).get(methodName);
+            if (component == null)
                 return null;
 
+            Type valueType = component.type();
             return new MemberCandidate(
                 new SyntheticMemberSymbol(
                     JavaSymbolKind.METHOD,
@@ -4068,17 +4271,41 @@ public final class JavaSemanticAnalyzer {
                 List.of());
         }
 
-        private List<Type> projectRecordCanonicalConstructorParameterTypes(String ownerQualifiedName, Path sourceFile) {
-            return new ArrayList<>(projectRecordAccessorTypes(ownerQualifiedName).values());
+        private static List<Type> recordParameterTypes(Map<String, RecordComponent> components) {
+            return components.values().stream().map(RecordComponent::type).toList();
         }
 
-        private Map<String, Type> projectRecordAccessorTypes(String ownerQualifiedName) {
-            Map<String, Type> cached = projectRecordAccessorTypesByOwner.get(ownerQualifiedName);
+        private Map<String, RecordComponent> recordConstructorComponents(String ownerQualifiedName) {
+            if (!localQualifiedTypeNames.contains(ownerQualifiedName))
+                return projectRecordComponents(ownerQualifiedName);
+
+            SyntaxNode header = localRecordHeader(ownerQualifiedName);
+            if (header == null)
+                return Map.of();
+
+            Map<String, RecordComponent> components = new LinkedHashMap<>();
+            for (SyntaxNode child : header.children()) {
+                context.poll();
+                if (!child.kind().equals(JavaSyntaxKinds.RECORD_COMPONENT))
+                    continue;
+
+                Symbol component = context.declaredSymbol(child);
+                if (component != null) {
+                    components.putIfAbsent(component.simpleName(),
+                        new RecordComponent(parameterType(child), hasDirectTokenKind(child, JavaTokenType.ELLIPSIS)));
+                }
+            }
+
+            return components;
+        }
+
+        private Map<String, RecordComponent> projectRecordComponents(String ownerQualifiedName) {
+            Map<String, RecordComponent> cached = projectRecordComponentsByOwner.get(ownerQualifiedName);
             if (cached != null)
                 return cached;
 
             if (projectIndex == null) {
-                projectRecordAccessorTypesByOwner.put(ownerQualifiedName, Map.of());
+                projectRecordComponentsByOwner.put(ownerQualifiedName, Map.of());
                 return Map.of();
             }
 
@@ -4088,7 +4315,7 @@ public final class JavaSemanticAnalyzer {
                 .findFirst()
                 .orElse(null);
             if (ownerType == null) {
-                projectRecordAccessorTypesByOwner.put(ownerQualifiedName, Map.of());
+                projectRecordComponentsByOwner.put(ownerQualifiedName, Map.of());
                 return Map.of();
             }
 
@@ -4098,26 +4325,26 @@ public final class JavaSemanticAnalyzer {
                     JavaSyntaxParser.parse(source, context.activityCheck), projectIndex, context.activityCheck);
                 var sourceContext = new JavaRuleContext(
                     ownerType.sourceFile(), source, model, projectIndex);
-                Map<String, Type> accessorTypes = new LinkedHashMap<>();
-                collectProjectRecordAccessorTypes(
-                    model.syntaxTree().root(), model, sourceContext, ownerType.qualifiedName(), accessorTypes);
-                Map<String, Type> copy = Collections.unmodifiableMap(new LinkedHashMap<>(accessorTypes));
-                projectRecordAccessorTypesByOwner.put(ownerQualifiedName, copy);
+                Map<String, RecordComponent> components = new LinkedHashMap<>();
+                collectProjectRecordComponents(
+                    model.syntaxTree().root(), model, sourceContext, ownerType.qualifiedName(), components);
+                Map<String, RecordComponent> copy = Collections.unmodifiableMap(components);
+                projectRecordComponentsByOwner.put(ownerQualifiedName, copy);
                 return copy;
             } catch (CancellationException exception) {
                 throw exception;
             } catch (Exception _) {
-                projectRecordAccessorTypesByOwner.put(ownerQualifiedName, Map.of());
+                projectRecordComponentsByOwner.put(ownerQualifiedName, Map.of());
                 return Map.of();
             }
         }
 
-        private void collectProjectRecordAccessorTypes(
+        private void collectProjectRecordComponents(
             SyntaxNode node,
             SemanticModel model,
             JavaRuleContext sourceContext,
             String ownerQualifiedName,
-            Map<String, Type> out
+            Map<String, RecordComponent> out
         ) {
             Symbol declared = model.declaredSymbol(node).orElse(null);
             if (declared != null
@@ -4138,9 +4365,9 @@ public final class JavaSemanticAnalyzer {
 
                     SyntaxNode typeRef = directChild(child, JavaSyntaxKinds.TYPE_REFERENCE.id());
                     Type valueType = projectTypeFromTypeReference(sourceContext, typeRef);
-                    out.putIfAbsent(component.simpleName(), hasDirectTokenKind(child, JavaTokenType.ELLIPSIS)
-                        ? new JavaTypes.ArrayType(valueType)
-                        : valueType);
+                    boolean varargs = hasDirectTokenKind(child, JavaTokenType.ELLIPSIS);
+                    out.putIfAbsent(component.simpleName(),
+                        new RecordComponent(varargs ? new JavaTypes.ArrayType(valueType) : valueType, varargs));
                 }
 
                 return;
@@ -4148,7 +4375,7 @@ public final class JavaSemanticAnalyzer {
 
             for (SyntaxNode child : node.children()) {
                 context.poll();
-                collectProjectRecordAccessorTypes(child, model, sourceContext, ownerQualifiedName, out);
+                collectProjectRecordComponents(child, model, sourceContext, ownerQualifiedName, out);
             }
         }
 
@@ -4387,8 +4614,40 @@ public final class JavaSemanticAnalyzer {
             if (qualifiedTypeName == null || !visited.add(qualifiedTypeName))
                 return null;
 
+            if (localQualifiedTypeNames.contains(qualifiedTypeName)) {
+                boolean interfaceType = context.allTypeSymbols().stream()
+                    .anyMatch(symbol -> symbol.kind() == JavaSymbolKind.INTERFACE
+                        && qualifiedTypeName.equals(symbol.qualifiedName().orElse(null)));
+                if (!interfaceType)
+                    return null;
+
+                List<MemberCandidate> abstractMethods = localMethodsByOwner.getOrDefault(qualifiedTypeName, Map.of())
+                    .values().stream().flatMap(List::stream)
+                    .filter(method -> !method.staticMember()
+                        && !isObjectMethodSignature(method.symbol().simpleName(), method.parameterTypes().size()))
+                    .filter(method -> method.symbol().declaration()
+                        .filter(declaration -> directChild(declaration, JavaSyntaxKinds.BLOCK.id()) == null)
+                        .isPresent())
+                    .toList();
+                if (!abstractMethods.isEmpty()) {
+                    MemberCandidate method = abstractMethods.getFirst();
+                    return abstractMethods.size() == 1
+                        ? new FunctionalShape(method.parameterTypes().size(),
+                            "void".equals(method.valueType().displayName()))
+                        : null;
+                }
+
+                List<String> parents = directSuperTypeNames(qualifiedTypeName);
+                return parents.size() == 1
+                    ? functionalShape(new JavaTypes.DeclaredType(parents.getFirst(), List.of()), visited)
+                    : null;
+            }
+
             ClassStub stub = binaryClassStubsByQualifiedName.get(qualifiedTypeName);
             if (stub != null) {
+                if (!Modifier.isInterface(stub.modifiers()))
+                    return null;
+
                 Map<String, FunctionalShape> abstractMethods = new LinkedHashMap<>();
                 for (MethodStub method : stub.methods()) {
                     context.poll();
@@ -4444,7 +4703,10 @@ public final class JavaSemanticAnalyzer {
             Map<String, FunctionalShape> sourceMethods = new LinkedHashMap<>();
             for (JavaProjectSemanticIndex.SymbolDescriptor symbol : projectIndex.lookupMembers(qualifiedTypeName)) {
                 context.poll();
-                if (isProjectSourceSymbol(symbol) && symbol.kind() == JavaSymbolKind.METHOD && !symbol.isStatic()) {
+                if (isProjectSourceSymbol(symbol) && symbol.kind() == JavaSymbolKind.METHOD && !symbol.isStatic()
+                    && !isObjectMethodSignature(symbol.simpleName(), parameterTypesFromProjectSignature(symbol).size())
+                    && (symbol.descriptor() == null
+                        || symbol.descriptor().metadata().modifiers().contains("abstract"))) {
                     SymbolSignature signature = symbol.structuredSignature();
                     Boolean returnsVoid = signature == null || signature.returnType() == null
                         ? null
@@ -5838,6 +6100,9 @@ public final class JavaSemanticAnalyzer {
             CONSTRUCTOR
         }
 
+        private record RecordComponent(Type type, boolean varargs) {
+        }
+
         private record MemberCandidate(
             Symbol symbol,
             String ownerQualifiedName,
@@ -6703,6 +6968,10 @@ public final class JavaSemanticAnalyzer {
             if (methodName == null)
                 return UNKNOWN_TYPE;
 
+            Type overloadReturnType = applicableOverloadReturnType(methodReference, methodName, signature);
+            if (overloadReturnType != null)
+                return overloadReturnType;
+
             Symbol resolvedMethod = context.resolvedSymbol(methodReference);
             if (resolvedMethod != null && resolvedMethod.kind() == JavaSymbolKind.METHOD) {
                 Type resolvedReturnType = typeOfSymbol(resolvedMethod);
@@ -6757,6 +7026,71 @@ public final class JavaSemanticAnalyzer {
             }
 
             return UNKNOWN_TYPE;
+        }
+
+        private @Nullable Type applicableOverloadReturnType(
+            SyntaxNode methodReference,
+            String methodName,
+            FunctionalSignature signature
+        ) {
+            SyntaxNode receiver = methodReference.children().stream()
+                .filter(JavaSemanticAnalyzer::isExpressionNode)
+                .findFirst()
+                .orElse(null);
+            if (receiver == null)
+                return null;
+
+            NameResolver.MemberLookup lookup = nameResolver.resolveMemberLookup(receiver, methodReference);
+            String ownerQualifiedName = lookup == null ? null : lookup.ownerQualifiedName();
+            if (ownerQualifiedName == null || ownerQualifiedName.isBlank())
+                return null;
+
+            List<NameResolver.MemberCandidate> candidates = new ArrayList<>(
+                nameResolver.findMethodCandidates(ownerQualifiedName, methodName, false));
+            if (lookup.staticAccess()) {
+                candidates.addAll(nameResolver.findMethodCandidates(ownerQualifiedName, methodName, true));
+            }
+
+            if (candidates.size() < 2)
+                return null;
+
+            List<Type> arguments = signature.parameterTypes().stream().map(this::unwrapWildcard).toList();
+            NameResolver.MemberCandidate best = null;
+            int bestCost = Integer.MAX_VALUE;
+            boolean tied = false;
+            for (NameResolver.MemberCandidate candidate : candidates) {
+                context.poll();
+                List<Type> candidateArguments = arguments;
+                if (lookup.staticAccess() && !candidate.staticMember()) {
+                    if (arguments.isEmpty())
+                        continue;
+
+                    candidateArguments = arguments.subList(1, arguments.size());
+                }
+
+                List<Integer> cost = nameResolver.applicabilityCost(candidate.parameterTypes(), candidateArguments,
+                    candidate.variableArity());
+                if (cost == null)
+                    continue;
+
+                int total = cost.stream().mapToInt(Integer::intValue).sum();
+                if (total < bestCost) {
+                    best = candidate;
+                    bestCost = total;
+                    tied = false;
+                } else if (total == bestCost) {
+                    tied = true;
+                }
+            }
+
+            if (best == null || tied)
+                return null;
+
+            Type returnType = best.valueType();
+            if (returnType.kind() == JavaTypes.Kind.UNKNOWN || containsTypeVariable(returnType))
+                return null;
+
+            return returnType;
         }
 
         private boolean containsTypeVariable(Type type) {
@@ -8540,13 +8874,25 @@ public final class JavaSemanticAnalyzer {
      * @return the identifier text, or {@code null} if no preceding identifier exists
      */
     public static @Nullable String identifierBeforeChildKind(SyntaxNode node, String childKindId) {
-        String lastIdentifier = null;
+        SyntaxToken token = identifierTokenBeforeChildKind(node, childKindId);
+        return token == null ? null : JavaUnicodeEscapes.translate(token.text());
+    }
+
+    /**
+     * Finds the identifier used by {@link #identifierBeforeChildKind}, retaining its source location.
+     *
+     * @param node parent whose immediate children are searched
+     * @param childKindId syntax kind at which to stop
+     * @return preceding identifier token, or null when absent
+     */
+    public static @Nullable SyntaxToken identifierTokenBeforeChildKind(SyntaxNode node, String childKindId) {
+        SyntaxToken lastIdentifier = null;
         for (SyntaxNode child : node.children()) {
             if (childKindId.equals(child.kind().id()))
-                return lastIdentifier;
+                break;
 
             if (child instanceof SyntaxToken token && isIdentifierLikeToken(token)) {
-                lastIdentifier = JavaUnicodeEscapes.translate(token.text());
+                lastIdentifier = token;
             }
         }
 
@@ -8614,7 +8960,13 @@ public final class JavaSemanticAnalyzer {
         }
     }
 
-    private static boolean isIdentifierLikeToken(SyntaxToken token) {
+    /**
+     * Tests whether a nonmissing token is an identifier, including contextual keywords usable as identifiers.
+     *
+     * @param token the token to classify
+     * @return whether the token can name a declaration or type
+     */
+    public static boolean isIdentifierLikeToken(SyntaxToken token) {
         String kindId = token.kind().id();
         return IDENTIFIER_LIKE_TOKEN_KIND_IDS.contains(kindId) && !isMissingTokenKind(kindId);
     }

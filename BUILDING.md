@@ -230,7 +230,7 @@ To enforce complete coverage, run:
 This generates the same report, then fails if any declarations are incomplete. The reporting task itself succeeds
 with incomplete coverage, so it can be used while improving documentation. Neither task compiles the application or
 requires its dependencies; invalid Java syntax fails report generation. `javadocCoverageCheck` is opt-in and is not
-attached to `check`, since the existing documentation is not yet complete.
+attached to `check`.
 
 The quality plugin supplies the report generator, its tests, and the embedded HTML, CSS, and JavaScript assets.
 

@@ -2,6 +2,7 @@ package dev.railroadide.railroad.ide.sst.impl.java;
 
 import dev.railroadide.railroad.ide.sst.java.api.JavaSymbolKind;
 import dev.railroadide.railroad.ide.sst.java.api.JavaTypes;
+import dev.railroadide.railroad.ide.sst.impl.java.JavaTypeLookup.SourceTypeDeclaration;
 import dev.railroadide.railroad.ide.classparser.stub.ClassStub;
 import dev.railroadide.railroad.ide.sst.request.internal.ActivityCheckpoint;
 import dev.railroadide.railroad.ide.classparser.stub.FieldStub;
@@ -10,37 +11,46 @@ import dev.railroadide.railroad.ide.completion.CompletionItem;
 import dev.railroadide.railroad.ide.completion.CompletionResult;
 import dev.railroadide.railroad.ide.sst.project.JavaProjectSemanticIndex;
 import dev.railroadide.railroad.ide.sst.project.JavaSymbolIndex;
-import dev.railroadide.railroad.ide.sst.project.JavaSourceSnapshotIndex;
 import dev.railroadide.railroad.ide.sst.semantic.api.SemanticModel;
 import dev.railroadide.railroad.ide.sst.semantic.api.Symbol;
 import dev.railroadide.railroad.ide.sst.semantic.api.SymbolKind;
 import dev.railroadide.railroad.ide.sst.semantic.api.Type;
+import dev.railroadide.railroad.ide.sst.semantic.api.TypeReference;
 import dev.railroadide.railroad.ide.sst.syntax.api.SyntaxNode;
 import dev.railroadide.railroad.ide.sst.syntax.api.SyntaxTree;
+import dev.railroadide.railroad.plugin.spi.inspection.JavaRuleContext;
+import dev.railroadide.railroad.plugin.spi.inspection.JavaRuleContext.FieldDescriptor;
+import dev.railroadide.railroad.plugin.spi.inspection.JavaRuleContext.MethodDescriptor;
+import dev.railroadide.railroad.utility.NameMatcher;
 import org.jetbrains.annotations.Nullable;
 
-import java.io.IOException;
-import java.nio.file.Path;
+import dev.railroadide.railroad.ide.sst.syntax.api.SyntaxToken;
 import java.util.*;
+import java.util.stream.Collectors;
 import java.lang.reflect.Modifier;
 
 /**
- * SST-backed dot completion for source/project/JDK members.
+ * SST-backed completion for members, local variables, types, keywords and method overrides.
  */
 public final class JavaSemanticCompletionEngine {
     private final Runnable activityCheck;
+    private final JavaTypeLookup lookup;
 
     private JavaSemanticCompletionEngine(Runnable activityCheck) {
         this.activityCheck = new ActivityCheckpoint(activityCheck);
+        this.lookup = new JavaTypeLookup(this.activityCheck);
     }
 
     /**
-     * Computes accessible source, project, and standard-library members for a dot-completion trigger.
+     * Computes accessible members and method references, unqualified names and keywords for a typed prefix, and
+     * overridable
+     * methods at member-declaration positions.
      *
      * @param document the Java document text
-     * @param triggerAt the zero-based offset of the triggering dot
+     * @param triggerAt the zero-based offset of the triggering dot, of the first character of the typed member
+     *            name, or of the character before the caret
      * @param projectIndex the project symbol index, or {@code null} to use the standard library
-     * @return sorted member completions, or {@code null} when the trigger or receiver yields no candidates
+     * @return sorted completions, or {@code null} when the trigger yields no candidates
      */
     public static @Nullable CompletionResult compute(
         String document,
@@ -54,7 +64,7 @@ public final class JavaSemanticCompletionEngine {
      * Computes completion while checking cancellation throughout semantic and member-graph traversal.
      *
      * @param document captured Java text
-     * @param triggerAt dot offset
+     * @param triggerAt dot offset, start of the typed member name, or the character before the caret
      * @param projectIndex captured external symbols, or null for the runtime library
      * @param activityCheck cooperative request activity check
      * @return completed suggestions, or null when unsupported
@@ -80,50 +90,468 @@ public final class JavaSemanticCompletionEngine {
         if (document == null || document.isEmpty() || triggerAt < 0 || triggerAt >= document.length())
             return null;
 
-        if (document.charAt(triggerAt) != '.')
+        SyntaxTree tree = JavaSyntaxParser.parse(document, activityCheck);
+        SyntaxNode token = lookup.findDeepestNodeContaining(tree.root(), triggerAt);
+        SyntaxNode parent = token == null ? null : token.parent().orElse(null);
+        if (token instanceof SyntaxToken syntaxToken && parent != null
+            && parent.kind().equals(JavaSyntaxKinds.METHOD_REFERENCE_EXPRESSION))
+            return completeMethodReference(tree, parent, syntaxToken, triggerAt, projectIndex);
+
+        if (document.charAt(triggerAt) == ':' && triggerAt > 0 && document.charAt(triggerAt - 1) == ':')
             return null;
 
-        SemanticModel model = JavaSemanticAnalyzer.analyzeFacts(document, projectIndex, activityCheck);
-        SyntaxTree tree = model.syntaxTree();
+        char trigger = document.charAt(triggerAt);
+        if (trigger == '(' || trigger == ',' || Character.isWhitespace(trigger)) {
+            CompletionResult lambda = completeLambdaArgument(tree, triggerAt, projectIndex);
+            if (lambda != null)
+                return lambda;
+        }
 
-        SyntaxNode targetNode = findDeepestNodeContaining(tree.root(), triggerAt);
-        if (targetNode == null)
+        if (document.charAt(triggerAt) != '.') {
+            CompletionResult overrides = new JavaMethodOverrides(document, projectIndex, activityCheck)
+                .complete(tree, triggerAt);
+            CompletionResult unqualified = completeUnqualified(tree, document, token, triggerAt, projectIndex);
+            CompletionResult types = JavaTypeCompletion.complete(tree, triggerAt, projectIndex, activityCheck);
+            CompletionResult keywords = JavaKeywordCompletion.complete(tree, token, triggerAt);
+            CompletionResult templates = JavaTemplateCompletion.complete(tree, token, triggerAt);
+            return merge(overrides, merge(unqualified, merge(types, merge(keywords, templates))));
+        }
+
+        CompletionResult qualifiedType = JavaTypeCompletion.completeQualifiedType(tree, triggerAt, projectIndex,
+            activityCheck);
+        if (qualifiedType != null)
+            return qualifiedType;
+
+        SyntaxNode access = findMemberAccess(token);
+        SyntaxNode receiver = access == null ? null : JavaSemanticAnalyzer.explicitReceiver(access);
+        if (receiver == null)
             return null;
 
-        CompletionTarget target = resolveCompletionTarget(targetNode, model, projectIndex);
-        if (target == null || target.ownerQualifiedName() == null || target.ownerQualifiedName().isBlank())
-            return null;
-
-        String currentPackage = currentPackageName(tree.root());
+        var analysis = JavaSemanticAnalyzer.analyzeMemberCompletion(tree, receiver, projectIndex, activityCheck);
+        SemanticModel model = analysis.model();
+        var rules = new JavaRuleContext(tree.documentUri(), document, model, projectIndex, activityCheck);
+        String currentPackage = lookup.currentPackageName(tree.root());
         Map<String, CompletionItem> itemsByKey = new LinkedHashMap<>();
-        collectMembersRecursive(
-            model,
-            projectIndex,
-            target.ownerQualifiedName(),
-            target.staticContext(),
-            currentPackage,
-            itemsByKey,
-            new LinkedHashSet<>());
+        Set<String> visited = new LinkedHashSet<>();
+        boolean instanceReceiver = true;
+        if (analysis.receiverBounds().isEmpty()) {
+            CompletionTarget target = completionTargetForReceiver(receiver, access, model, projectIndex);
+            if (target == null || target.ownerQualifiedName() == null || target.ownerQualifiedName().isBlank())
+                return completePrimitivePostfix(tree, model, access, receiver, triggerAt);
 
-        if (itemsByKey.isEmpty())
+            instanceReceiver = !target.staticContext();
+            collectMembersRecursive(rules, projectIndex, target.ownerQualifiedName(), target.staticContext(),
+                currentPackage, itemsByKey, visited);
+            if (target.staticContext()) {
+                for (CompletionItem item : JavaTypeCompletion.memberTypes(model, access, target.ownerQualifiedName(),
+                    projectIndex, activityCheck)) {
+                    itemsByKey.putIfAbsent("T:" + item.insertText(), item);
+                }
+            }
+        } else {
+            for (String bound : analysis.receiverBounds()) {
+                collectMembersRecursive(rules, projectIndex, bound, false, currentPackage, itemsByKey, visited);
+            }
+        }
+
+        List<CompletionItem> postfix = instanceReceiver
+            ? JavaTemplateCompletion.completePostfix(tree, access, receiver, visited,
+                model.inferredType(receiver).map(JavaSemanticCompletionEngine::sourceForm).orElse(null), triggerAt)
+            : List.of();
+        if (itemsByKey.isEmpty() && postfix.isEmpty())
             return null;
 
-        List<CompletionItem> items = itemsByKey.values().stream()
-            .sorted(Comparator.comparing(CompletionItem::displayText, String.CASE_INSENSITIVE_ORDER))
-            .toList();
+        List<CompletionItem> items = new ArrayList<>(itemsByKey.values());
+        items.sort(Comparator.comparing(CompletionItem::displayText, String.CASE_INSENSITIVE_ORDER));
+        items.addAll(postfix);
         return new CompletionResult(triggerAt + 1, items);
     }
 
-    private @Nullable CompletionTarget resolveCompletionTarget(
-        SyntaxNode node,
+    private static String sourceForm(Type type) {
+        return switch (type) {
+            case JavaTypes.DeclaredType declared when !declared.typeArguments().isEmpty() ->
+                withoutJavaLang(declared.displayName()) + "<"
+                    + declared.typeArguments().stream().map(JavaSemanticCompletionEngine::sourceForm)
+                        .collect(Collectors.joining(", "))
+                    + ">";
+            case JavaTypes.ArrayType array -> sourceForm(array.componentType()) + "[]";
+            default -> withoutJavaLang(type.displayName());
+        };
+    }
+
+    private static String withoutJavaLang(String name) {
+        String simple = name.startsWith("java.lang.") ? name.substring("java.lang.".length()) : name;
+        return simple.indexOf('.') < 0 ? simple : name;
+    }
+
+    private static @Nullable CompletionResult completePrimitivePostfix(
+        SyntaxTree tree,
         SemanticModel model,
+        SyntaxNode access,
+        SyntaxNode receiver,
+        int dotOffset
+    ) {
+        Type type = model.inferredType(receiver).orElse(null);
+        if (type == null || type.kind() != JavaTypes.Kind.PRIMITIVE)
+            return null;
+
+        List<CompletionItem> postfix = JavaTemplateCompletion.completePostfix(tree, access, receiver,
+            Set.of(type.displayName()), type.displayName(), dotOffset);
+        return postfix.isEmpty() ? null : new CompletionResult(dotOffset + 1, postfix);
+    }
+
+    private @Nullable CompletionResult completeLambdaArgument(
+        SyntaxTree tree,
+        int triggerAt,
         @Nullable JavaSymbolIndex projectIndex
     ) {
+        String text = tree.documentSnapshot().text();
+        int separatorOffset = triggerAt;
+        while (separatorOffset >= 0 && Character.isWhitespace(text.charAt(separatorOffset))) {
+            separatorOffset--;
+        }
+
+        if (separatorOffset < 0 || text.charAt(separatorOffset) != '(' && text.charAt(separatorOffset) != ',')
+            return null;
+
+        SyntaxNode separator = lookup.findDeepestNodeContaining(tree.root(), separatorOffset);
+        SyntaxNode arguments = separator == null ? null : separator.parent().orElse(null);
+        if (!(separator instanceof SyntaxToken token) || arguments == null
+            || !arguments.kind().equals(JavaSyntaxKinds.ARGUMENT_LIST)
+            || !token.kind().equals(JavaSyntaxKinds.tokenKind(JavaTokenType.OPEN_PAREN))
+                && !token.kind().equals(JavaSyntaxKinds.tokenKind(JavaTokenType.COMMA)))
+            return null;
+
+        for (SyntaxNode child : arguments.children()) {
+            if (child.start() >= separator.end() && child.width() > 0
+                && !(child instanceof SyntaxToken following && (JavaSemanticAnalyzer.isTriviaToken(following)
+                    || following.kind().equals(JavaSyntaxKinds.tokenKind(JavaTokenType.CLOSE_PAREN)))))
+                return null;
+        }
+
+        List<CompletionItem> items = JavaSemanticAnalyzer.lambdaArgumentArities(tree, arguments, projectIndex,
+            activityCheck).stream().map(arity -> {
+                String parameters;
+                if (arity == 1) {
+                    parameters = "value";
+                } else {
+                    var names = new StringJoiner(", ", "(", ")");
+                    for (int index = 1; index <= arity; index++) {
+                        names.add("value" + index);
+                    }
+
+                    parameters = names.toString();
+                }
+
+                String label = parameters + " ->";
+                String insertion = label + " ";
+                return new CompletionItem(label, label, "", "", CompletionItem.Kind.TEXT, false, false,
+                    new CompletionItem.Template(insertion, insertion.length()));
+            }).toList();
+        return items.isEmpty() ? null : new CompletionResult(triggerAt + 1, items);
+    }
+
+    private @Nullable CompletionResult completeUnqualified(
+        SyntaxTree tree,
+        String document,
+        @Nullable SyntaxNode token,
+        int triggerAt,
+        @Nullable JavaSymbolIndex projectIndex
+    ) {
+        if (!Character.isJavaIdentifierPart(document.charAt(triggerAt)))
+            return null;
+
+        if (!(token instanceof SyntaxToken syntaxToken) || JavaSemanticAnalyzer.isTriviaToken(syntaxToken)
+            || !Character.isJavaIdentifierStart(document.charAt(token.start())))
+            return null;
+
+        SyntaxNode usage = token.parent().orElse(null);
+        if (usage == null || !usage.kind().equals(JavaSyntaxKinds.NAME_EXPRESSION))
+            return null;
+
+        boolean callName = JavaSemanticAnalyzer.isSelectorNameExpression(usage);
+        if (callName) {
+            SyntaxNode parent = usage.parent().orElseThrow();
+            if (!parent.kind().equals(JavaSyntaxKinds.METHOD_INVOCATION_EXPRESSION)
+                || JavaSemanticAnalyzer.explicitReceiver(parent) != null)
+                return null;
+        }
+
+        String prefix = document.substring(token.start(), triggerAt + 1);
+        var analysis = JavaSemanticAnalyzer.analyzeValueCompletion(tree, usage, prefix, projectIndex, activityCheck);
+        var rules = new JavaRuleContext(tree.documentUri(), document, analysis.model(), projectIndex, activityCheck);
+        List<EnclosingType> enclosingTypes = enclosingTypes(analysis.model(), rules, usage);
+        List<CompletionItem> items = new ArrayList<>();
+        if (!callName) {
+            analysis.localTypes().entrySet().stream()
+                .sorted(Map.Entry.comparingByKey(String.CASE_INSENSITIVE_ORDER))
+                .map(entry -> CompletionItem.field(entry.getKey(), entry.getValue(), false))
+                .forEach(items::add);
+            Map<String, FieldDescriptor> fields = visibleFields(enclosingTypes, rules, usage, prefix,
+                analysis.localTypes().keySet());
+            fields.values().stream()
+                .sorted(Comparator.comparing(FieldDescriptor::name, String.CASE_INSENSITIVE_ORDER))
+                .map(field -> CompletionItem.field(field.name(),
+                    field.type().kind() == JavaTypes.Kind.UNKNOWN ? "" : field.type().displayName(),
+                    Modifier.isStatic(field.modifiers())))
+                .forEach(items::add);
+        }
+
+        if (!enclosingTypes.isEmpty()) {
+            items.addAll(declaredMethods(enclosingTypes.getFirst(), rules, prefix));
+        }
+
+        return items.isEmpty() ? null : new CompletionResult(token.start(), items);
+    }
+
+    private @Nullable CompletionResult completeMethodReference(
+        SyntaxTree tree,
+        SyntaxNode reference,
+        SyntaxToken token,
+        int triggerAt,
+        @Nullable JavaSymbolIndex projectIndex
+    ) {
+        SyntaxNode separator = JavaSemanticAnalyzer.directChild(reference,
+            JavaSyntaxKinds.tokenKind(JavaTokenType.DOUBLE_COLON).id());
+        if (separator == null || token != separator && (token.start() < separator.end()
+            || JavaSemanticAnalyzer.isTriviaToken(token)))
+            return null;
+
+        SyntaxNode receiver = reference.children().getFirst();
+        if (receiver == separator)
+            return null;
+
+        String document = tree.documentSnapshot().text();
+        int replacementStart = token == separator ? separator.end() : token.start();
+        String prefix = token == separator ? "" : document.substring(replacementStart, triggerAt + 1);
+        String typeText = receiver.kind().equals(JavaSyntaxKinds.TYPE_REFERENCE)
+            ? JavaSemanticAnalyzer.canonicalTypeText(receiver)
+            : null;
+        if (typeText != null && typeText.endsWith("[]"))
+            return NameMatcher.matches(prefix, "new")
+                ? new CompletionResult(replacementStart,
+                    List.of(CompletionItem.methodReference("new", "int", typeText, false)))
+                : null;
+
+        var analysis = JavaSemanticAnalyzer.analyzeMemberCompletion(tree, receiver, projectIndex, activityCheck);
+        SemanticModel model = analysis.model();
+        var rules = new JavaRuleContext(tree.documentUri(), document, model, projectIndex, activityCheck);
+        Map<String, CompletionItem> items = new LinkedHashMap<>();
+        if (analysis.receiverBounds().isEmpty()) {
+            CompletionTarget target = typeText == null
+                ? completionTargetForReceiver(receiver, reference, model, projectIndex)
+                : completionTarget(rules.resolveQualifiedTypeName(typeText, reference), true);
+            if (target == null)
+                return null;
+
+            String owner = target.ownerQualifiedName();
+            collectReferenceMethods(rules, reference, owner, target.staticContext(), prefix, items);
+            if (target.staticContext() && NameMatcher.matches(prefix, "new")) {
+                for (MethodDescriptor constructor : rules.referenceConstructors(owner, reference)) {
+                    addReferenceMethod(items, rules, constructor, "new");
+                }
+            }
+        } else {
+            for (String bound : analysis.receiverBounds()) {
+                collectReferenceMethods(rules, reference, bound, false, prefix, items);
+            }
+        }
+
+        if (items.isEmpty())
+            return null;
+
+        List<CompletionItem> ordered = items.values().stream()
+            .sorted(Comparator.comparing(CompletionItem::insertText, String.CASE_INSENSITIVE_ORDER)
+                .thenComparing(CompletionItem::suffix))
+            .toList();
+        return new CompletionResult(replacementStart, ordered);
+    }
+
+    private void collectReferenceMethods(
+        JavaRuleContext rules,
+        SyntaxNode reference,
+        String owner,
+        boolean typeQualifier,
+        String prefix,
+        Map<String, CompletionItem> items
+    ) {
+        List<MethodDescriptor> methods = new ArrayList<>(rules.methodDescriptorsForType(owner));
+        methods.addAll(rules.inheritedMethodDescriptors(owner));
+        for (MethodDescriptor method : methods) {
+            ActivityCheckpoint.poll(activityCheck);
+            if (!NameMatcher.matches(prefix, method.name()))
+                continue;
+
+            boolean declared = owner.equals(method.ownerQualifiedName());
+            boolean isStatic = Modifier.isStatic(method.modifiers());
+            if (isStatic && (!typeQualifier || !declared && rules.isInterfaceType(method.ownerQualifiedName()))
+                || !declared && Modifier.isPrivate(method.modifiers())
+                || !rules.isMethodAccessible(method, reference, owner))
+                continue;
+
+            addReferenceMethod(items, rules, method, method.name());
+        }
+    }
+
+    private void addReferenceMethod(
+        Map<String, CompletionItem> items,
+        JavaRuleContext rules,
+        MethodDescriptor method,
+        String name
+    ) {
+        String parameters = String.join(", ", methodParameters(method, rules));
+        items.putIfAbsent(method.signatureKey(), CompletionItem.methodReference(name, parameters,
+            method.returnType().displayName(), Modifier.isStatic(method.modifiers())));
+    }
+
+    private List<EnclosingType> enclosingTypes(SemanticModel model, JavaRuleContext rules, SyntaxNode usage) {
+        List<EnclosingType> enclosingTypes = new ArrayList<>();
+        boolean staticOnly = false;
+        for (SyntaxNode node = usage; node != null; node = node.parent().orElse(null)) {
+            ActivityCheckpoint.poll(activityCheck);
+            if (node.kind().equals(JavaSyntaxKinds.STATIC_INITIALIZER)
+                || node.kind().equals(JavaSyntaxKinds.METHOD_DECLARATION) && hasStaticModifier(node)
+                || node.kind().equals(JavaSyntaxKinds.FIELD_DECLARATION)
+                    && (hasStaticModifier(node) || isInterfaceMember(node))) {
+                staticOnly = true;
+            }
+
+            Symbol symbol = model.declaredSymbol(node).orElse(null);
+            if (symbol == null || !JavaTypeLookup.isTypeSymbol(symbol.kind()))
+                continue;
+
+            enclosingTypes.add(new EnclosingType(symbol.qualifiedName().orElse(symbol.simpleName()), staticOnly));
+            staticOnly |= Modifier.isStatic(rules.symbolModifiers(symbol))
+                || symbol.kind() != JavaSymbolKind.CLASS || isInterfaceMember(node);
+        }
+
+        return enclosingTypes;
+    }
+
+    private List<CompletionItem> declaredMethods(EnclosingType owner, JavaRuleContext rules, String prefix) {
+        Map<String, CompletionItem> items = new LinkedHashMap<>();
+        for (MethodDescriptor method : rules.declaredMethodDescriptors(owner.qualifiedName())) {
+            ActivityCheckpoint.poll(activityCheck);
+            boolean isStatic = Modifier.isStatic(method.modifiers());
+            if (!NameMatcher.matches(prefix, method.name()) || owner.staticOnly() && !isStatic)
+                continue;
+
+            addMethodItem(items, method.name(), methodParameters(method, rules), method.returnType().displayName(),
+                isStatic);
+        }
+
+        return items.values().stream()
+            .sorted(Comparator.comparing(CompletionItem::insertText, String.CASE_INSENSITIVE_ORDER)
+                .thenComparing(CompletionItem::suffix))
+            .toList();
+    }
+
+    private List<String> methodParameters(MethodDescriptor method, JavaRuleContext rules) {
+        List<String> parameters = new ArrayList<>(method.parameterTypes().stream().map(Type::displayName).toList());
+        if (rules.isVariableArityMethod(method) && !parameters.isEmpty()
+            && method.parameterTypes().getLast() instanceof JavaTypes.ArrayType array) {
+            parameters.set(parameters.size() - 1, array.componentType().displayName() + "...");
+        }
+
+        return parameters;
+    }
+
+    private Map<String, FieldDescriptor> visibleFields(
+        List<EnclosingType> enclosingTypes,
+        JavaRuleContext rules,
+        SyntaxNode usage,
+        String prefix,
+        Set<String> localNames
+    ) {
+        Map<String, FieldDescriptor> fields = new LinkedHashMap<>();
+        Set<String> shadowed = new HashSet<>(localNames);
+        for (EnclosingType owner : enclosingTypes) {
+            for (FieldDescriptor field : rules.declaredFieldDescriptors(owner.qualifiedName())) {
+                addVisibleField(fields, shadowed, field, rules, usage, prefix, owner.staticOnly());
+            }
+
+            for (FieldDescriptor field : rules.inheritedFieldDescriptors(owner.qualifiedName())) {
+                if (!Modifier.isPrivate(field.modifiers())) {
+                    addVisibleField(fields, shadowed, field, rules, usage, prefix, owner.staticOnly());
+                }
+            }
+        }
+
+        List<JavaImports.ImportDeclaration> imports = JavaImports.imports(rules.syntaxTree().root()).stream()
+            .filter(JavaImports.ImportDeclaration::isStatic)
+            .sorted(Comparator.comparing(JavaImports.ImportDeclaration::isWildcard))
+            .toList();
+        for (JavaImports.ImportDeclaration entry : imports) {
+            ActivityCheckpoint.poll(activityCheck);
+            if (!entry.isWildcard() && !NameMatcher.matches(prefix, entry.importedName()))
+                continue;
+
+            String owner = rules.resolveQualifiedTypeName(entry.owner(), entry.node());
+            if (owner == null)
+                continue;
+
+            List<FieldDescriptor> imported = new ArrayList<>(rules.fieldDescriptorsForType(owner));
+            imported.addAll(rules.inheritedFieldDescriptors(owner));
+            for (FieldDescriptor field : imported) {
+                if (Modifier.isStatic(field.modifiers())
+                    && (entry.isWildcard() || entry.importedName().equals(field.name()))) {
+                    addVisibleField(fields, shadowed, field, rules, usage, prefix, true);
+                }
+            }
+        }
+
+        return fields;
+    }
+
+    private void addVisibleField(
+        Map<String, FieldDescriptor> fields,
+        Set<String> shadowed,
+        FieldDescriptor field,
+        JavaRuleContext rules,
+        SyntaxNode usage,
+        String prefix,
+        boolean staticOnly
+    ) {
+        ActivityCheckpoint.poll(activityCheck);
+        if (NameMatcher.matches(prefix, field.name()) && !shadowed.contains(field.name())
+            && rules.isFieldAccessible(field, usage)) {
+            shadowed.add(field.name());
+            if (!staticOnly || Modifier.isStatic(field.modifiers())) {
+                fields.put(field.name(), field);
+            }
+        }
+    }
+
+    private static boolean hasStaticModifier(SyntaxNode node) {
+        return node.children().stream()
+            .anyMatch(child -> child.kind().equals(JavaSyntaxKinds.tokenKind(JavaTokenType.STATIC_KEYWORD)));
+    }
+
+    private static boolean isInterfaceMember(SyntaxNode node) {
+        return node.parent().map(parent -> parent.kind().equals(JavaSyntaxKinds.INTERFACE_BODY)
+            || parent.kind().equals(JavaSyntaxKinds.ANNOTATION_TYPE_BODY)).orElse(false);
+    }
+
+    private static @Nullable CompletionResult merge(
+        @Nullable CompletionResult first,
+        @Nullable CompletionResult second
+    ) {
+        if (first == null)
+            return second;
+
+        if (second == null || first.replacementStart() != second.replacementStart())
+            return first;
+
+        List<CompletionItem> items = new ArrayList<>(first.items());
+        items.addAll(second.items());
+        return new CompletionResult(first.replacementStart(), items);
+    }
+
+    private @Nullable SyntaxNode findMemberAccess(@Nullable SyntaxNode node) {
         for (SyntaxNode current = node; current != null; current = current.parent().orElse(null)) {
             ActivityCheckpoint.poll(activityCheck);
-            SyntaxNode receiver = JavaSemanticAnalyzer.explicitReceiver(current);
-            if (receiver != null)
-                return completionTargetForReceiver(receiver, current, model, projectIndex);
+            if (JavaSemanticAnalyzer.explicitReceiver(current) != null)
+                return current;
         }
 
         return null;
@@ -150,7 +578,7 @@ public final class JavaSemanticCompletionEngine {
 
         Symbol resolved = model.resolvedSymbol(receiver).orElse(null);
         if (resolved != null) {
-            if (isTypeSymbol(resolved.kind()))
+            if (JavaTypeLookup.isTypeSymbol(resolved.kind()))
                 return completionTarget(resolved.qualifiedName().orElse(null), true);
 
             if (resolved.kind() == JavaSymbolKind.CONSTRUCTOR)
@@ -164,12 +592,13 @@ public final class JavaSemanticCompletionEngine {
                 return new CompletionTarget("java.lang.Object", false);
 
             if (inferred.kind() == JavaTypes.Kind.DECLARED)
-                return completionTarget(resolveQualifiedTypeName(displayName, usageSite, model, projectIndex), false);
+                return completionTarget(lookup.resolveQualifiedTypeName(displayName, usageSite, model, projectIndex),
+                    false);
         }
 
         String canonical = JavaSemanticAnalyzer.canonicalQualifiedName(receiver);
         if (canonical != null) {
-            String qualified = resolveQualifiedTypeName(canonical, usageSite, model, projectIndex);
+            String qualified = lookup.resolveQualifiedTypeName(canonical, usageSite, model, projectIndex);
             if (qualified != null)
                 return new CompletionTarget(qualified, true);
         }
@@ -188,7 +617,7 @@ public final class JavaSemanticCompletionEngine {
     }
 
     private void collectMembersRecursive(
-        SemanticModel model,
+        JavaRuleContext rules,
         @Nullable JavaSymbolIndex projectIndex,
         String ownerQualifiedName,
         boolean staticContext,
@@ -199,8 +628,9 @@ public final class JavaSemanticCompletionEngine {
         if (!visitedOwners.add(ownerQualifiedName))
             return;
 
-        collectLocalMembers(model, ownerQualifiedName, staticContext, out);
-        ClassStub binary = lookupBinaryClassStub(ownerQualifiedName, projectIndex);
+        SemanticModel model = rules.semanticModel();
+        collectLocalMembers(model.syntaxTree().root(), rules, ownerQualifiedName, out);
+        ClassStub binary = lookup.lookupBinaryClassStub(ownerQualifiedName, projectIndex);
         if (binary == null) {
             collectProjectMembers(projectIndex, ownerQualifiedName, staticContext, out);
         } else {
@@ -209,26 +639,17 @@ public final class JavaSemanticCompletionEngine {
 
         for (String superType : directSuperTypes(ownerQualifiedName, model, projectIndex)) {
             ActivityCheckpoint.poll(activityCheck);
-            collectMembersRecursive(model, projectIndex, superType, staticContext, currentPackage, out, visitedOwners);
+            collectMembersRecursive(rules, projectIndex, superType, staticContext, currentPackage, out, visitedOwners);
         }
     }
 
     private void collectLocalMembers(
-        SemanticModel model,
-        String ownerQualifiedName,
-        boolean staticContext,
-        Map<String, CompletionItem> out
-    ) {
-        collectLocalMembersRecursive(model.syntaxTree().root(), model, ownerQualifiedName, staticContext, out);
-    }
-
-    private void collectLocalMembersRecursive(
         SyntaxNode node,
-        SemanticModel model,
+        JavaRuleContext rules,
         String ownerQualifiedName,
-        boolean staticContext,
         Map<String, CompletionItem> out
     ) {
+        SemanticModel model = rules.semanticModel();
         Symbol declared = model.declaredSymbol(node).orElse(null);
         if (declared != null) {
             String declarationOwnerQualifiedName = ownerQualifiedName(declared.qualifiedName().orElse(null));
@@ -238,20 +659,13 @@ public final class JavaSemanticCompletionEngine {
                         out,
                         declared.simpleName(),
                         typeOfFieldSymbol(declared, model).displayName(),
-                        isStaticDeclaration(node));
+                        Modifier.isStatic(rules.symbolModifiers(declared)));
                     case JavaSymbolKind.METHOD -> addMethodItem(
                         out,
                         declared.simpleName(),
                         parameterTypesFromDeclaration(node),
                         returnTypeFromMethodDeclaration(node),
-                        isStaticDeclaration(node));
-                    case JavaSymbolKind.CLASS, JavaSymbolKind.INTERFACE, JavaSymbolKind.ENUM, JavaSymbolKind.ANNOTATION,
-                        JavaSymbolKind.RECORD -> {
-                        if (staticContext && isStaticDeclaration(node)) {
-                            addTypeItem(out, declared.simpleName(), true);
-                        }
-                    }
-
+                        Modifier.isStatic(rules.symbolModifiers(declared)));
                     default -> {
                     }
                 }
@@ -260,7 +674,7 @@ public final class JavaSemanticCompletionEngine {
 
         for (SyntaxNode child : node.children()) {
             ActivityCheckpoint.poll(activityCheck);
-            collectLocalMembersRecursive(child, model, ownerQualifiedName, staticContext, out);
+            collectLocalMembers(child, rules, ownerQualifiedName, out);
         }
     }
 
@@ -278,17 +692,22 @@ public final class JavaSemanticCompletionEngine {
             switch (symbol.kind()) {
                 case JavaSymbolKind.FIELD -> {
                     if (symbol.isStatic() == staticContext) {
-                        addFieldItem(out, symbol.simpleName(), "?", symbol.isStatic());
+                        TypeReference type = symbol.descriptor() == null ? null : symbol.descriptor().declaredType();
+                        addFieldItem(out, symbol.simpleName(), type == null ? "?" : type.displayName(),
+                            symbol.isStatic());
                     }
                 }
 
                 case JavaSymbolKind.METHOD -> {
                     if (symbol.isStatic() == staticContext) {
+                        TypeReference returnType = symbol.structuredSignature() == null
+                            ? null
+                            : symbol.structuredSignature().returnType();
                         addMethodItem(
                             out,
                             symbol.simpleName(),
                             parameterDisplaysFromSignature(symbol),
-                            "?",
+                            returnType == null ? "?" : returnType.displayName(),
                             symbol.isStatic());
                     }
                 }
@@ -347,10 +766,6 @@ public final class JavaSemanticCompletionEngine {
         String parameters = String.join(", ", parameterTypes);
         var item = CompletionItem.method(name, parameters, returnType, isStatic);
         out.putIfAbsent("M:" + item.label() + item.suffix(), item);
-    }
-
-    private void addTypeItem(Map<String, CompletionItem> out, String name, boolean isStatic) {
-        out.putIfAbsent("T:" + name, CompletionItem.type(name, isStatic));
     }
 
     private Type typeOfFieldSymbol(Symbol symbol, SemanticModel model) {
@@ -416,14 +831,6 @@ public final class JavaSemanticCompletionEngine {
             .toList();
     }
 
-    private boolean isStaticDeclaration(SyntaxNode declaration) {
-        if (JavaSemanticAnalyzer.hasTokenKind(declaration, JavaTokenType.STATIC_KEYWORD))
-            return true;
-
-        SyntaxNode parent = declaration.parent().orElse(null);
-        return parent != null && JavaSemanticAnalyzer.hasTokenKind(parent, JavaTokenType.STATIC_KEYWORD);
-    }
-
     private boolean isAccessible(int modifiers, String declaringPackage, String currentPackage) {
         if (Modifier.isPublic(modifiers) || Modifier.isProtected(modifiers))
             return true;
@@ -438,19 +845,11 @@ public final class JavaSemanticCompletionEngine {
         for (SyntaxNode current = node; current != null; current = current.parent().orElse(null)) {
             ActivityCheckpoint.poll(activityCheck);
             Symbol declared = model.declaredSymbol(current).orElse(null);
-            if (declared != null && isTypeSymbol(declared.kind()))
+            if (declared != null && JavaTypeLookup.isTypeSymbol(declared.kind()))
                 return declared;
         }
 
         return null;
-    }
-
-    private boolean isTypeSymbol(SymbolKind symbolKind) {
-        return switch (symbolKind) {
-            case JavaSymbolKind.CLASS, JavaSymbolKind.INTERFACE, JavaSymbolKind.ENUM, JavaSymbolKind.ANNOTATION,
-                JavaSymbolKind.RECORD -> true;
-            default -> false;
-        };
     }
 
     private @Nullable String superTypeQualifiedName(
@@ -470,7 +869,7 @@ public final class JavaSemanticCompletionEngine {
         if (ownerQualifiedName == null || ownerQualifiedName.isBlank())
             return List.of();
 
-        ClassStub stub = lookupBinaryClassStub(ownerQualifiedName, projectIndex);
+        ClassStub stub = lookup.lookupBinaryClassStub(ownerQualifiedName, projectIndex);
         if (stub != null) {
             List<String> result = new ArrayList<>();
             if (stub.superClass() instanceof dev.railroadide.railroad.ide.classparser.Type.ClassType classType) {
@@ -514,55 +913,26 @@ public final class JavaSemanticCompletionEngine {
         SemanticModel model,
         @Nullable JavaSymbolIndex projectIndex
     ) {
-        if (projectIndex != null) {
-            ownerQualifiedName = projectIndex.canonicalTypeName(ownerQualifiedName);
-        }
-
-        TypeDeclarationInfo inCurrentModel = typeDeclarationInfoInModel(ownerQualifiedName, model, projectIndex);
-        if (inCurrentModel != null)
-            return inCurrentModel;
-
-        Path sourceFile = sourceFileForType(ownerQualifiedName, projectIndex);
-        if (sourceFile == null)
+        SourceTypeDeclaration declaration = lookup.sourceTypeDeclaration(ownerQualifiedName, model, projectIndex);
+        if (declaration == null)
             return null;
 
-        try {
-            String source = JavaSourceSnapshotIndex.readSource(projectIndex, sourceFile);
-            SemanticModel declarationModel = JavaSemanticAnalyzer
-                .analyzeDeclarationsFacts(source, activityCheck);
-            return typeDeclarationInfoInModel(ownerQualifiedName, declarationModel, projectIndex);
-        } catch (IOException exception) {
-            return null;
-        }
-    }
-
-    private @Nullable TypeDeclarationInfo typeDeclarationInfoInModel(
-        String ownerQualifiedName,
-        SemanticModel model,
-        @Nullable JavaSymbolIndex projectIndex
-    ) {
-        SyntaxNode declarationNode = findTypeDeclarationNodeByQualifiedName(model, ownerQualifiedName);
-        if (declarationNode == null)
-            return null;
-
-        Symbol symbol = model.declaredSymbol(declarationNode).orElse(null);
-        if (symbol == null || !isTypeSymbol(symbol.kind()))
-            return null;
-
+        SyntaxNode declarationNode = declaration.node();
+        SemanticModel declarationModel = declaration.model();
         List<String> directSupertypes = new ArrayList<>();
         collectClauseTypes(
             directSupertypes,
             JavaSemanticAnalyzer.directChild(declarationNode, JavaSyntaxKinds.EXTENDS_CLAUSE.id()),
             declarationNode,
-            model,
+            declarationModel,
             projectIndex);
         collectClauseTypes(
             directSupertypes,
             JavaSemanticAnalyzer.directChild(declarationNode, JavaSyntaxKinds.IMPLEMENTS_CLAUSE.id()),
             declarationNode,
-            model,
+            declarationModel,
             projectIndex);
-        return new TypeDeclarationInfo(symbol.kind(), List.copyOf(directSupertypes));
+        return new TypeDeclarationInfo(declaration.kind(), List.copyOf(directSupertypes));
     }
 
     private void collectClauseTypes(
@@ -577,7 +947,7 @@ public final class JavaSemanticCompletionEngine {
 
         for (SyntaxNode typeReference : descendantTypeReferences(clauseNode)) {
             ActivityCheckpoint.poll(activityCheck);
-            String qualifiedName = resolveQualifiedTypeName(
+            String qualifiedName = lookup.resolveQualifiedTypeName(
                 JavaSemanticAnalyzer.canonicalTypeText(typeReference),
                 usageSite,
                 model,
@@ -606,184 +976,6 @@ public final class JavaSemanticCompletionEngine {
         }
     }
 
-    private @Nullable Path sourceFileForType(
-        String ownerQualifiedName,
-        @Nullable JavaSymbolIndex projectIndex
-    ) {
-        if (projectIndex == null)
-            return null;
-
-        for (JavaProjectSemanticIndex.SymbolDescriptor symbol : projectIndex.lookupQualifiedName(ownerQualifiedName)) {
-            ActivityCheckpoint.poll(activityCheck);
-            if (isTypeSymbol(symbol.kind()))
-                return symbol.sourceFile();
-        }
-
-        return null;
-    }
-
-    private @Nullable SyntaxNode findTypeDeclarationNodeByQualifiedName(
-        SemanticModel model,
-        String ownerQualifiedName
-    ) {
-        Deque<SyntaxNode> stack = new ArrayDeque<>();
-        stack.push(model.syntaxTree().root());
-        while (!stack.isEmpty()) {
-            ActivityCheckpoint.poll(activityCheck);
-            SyntaxNode node = stack.pop();
-            Symbol symbol = model.declaredSymbol(node).orElse(null);
-            if (symbol != null
-                && isTypeSymbol(symbol.kind())
-                && ownerQualifiedName.equals(symbol.qualifiedName().orElse(null)))
-                return node;
-
-            List<SyntaxNode> children = node.children();
-            for (int index = children.size() - 1; index >= 0; index--) {
-                ActivityCheckpoint.poll(activityCheck);
-                stack.push(children.get(index));
-            }
-        }
-
-        return null;
-    }
-
-    private @Nullable String resolveQualifiedTypeName(
-        @Nullable String text,
-        SyntaxNode usageSite,
-        SemanticModel model,
-        @Nullable JavaSymbolIndex projectIndex
-    ) {
-        if (text == null || text.isBlank())
-            return null;
-
-        while (text.endsWith("[]")) {
-            ActivityCheckpoint.poll(activityCheck);
-            text = text.substring(0, text.length() - 2);
-        }
-
-        if (Set.of("boolean", "byte", "short", "char", "int", "long", "float", "double", "void").contains(text))
-            return text;
-
-        if (text.indexOf('.') > 0)
-            return text;
-
-        String simpleName = JavaSemanticAnalyzer.simpleTypeName(text);
-
-        Symbol localType = enclosingOrRootTypeBySimpleName(model, simpleName);
-        if (localType != null)
-            return localType.qualifiedName().orElse(simpleName);
-
-        SyntaxNode root = model.syntaxTree().root();
-        for (SyntaxNode child : root.children()) {
-            ActivityCheckpoint.poll(activityCheck);
-            if (!JavaSyntaxKinds.IMPORT_DECLARATION.id().equals(child.kind().id()))
-                continue;
-
-            if (JavaSemanticAnalyzer.hasTokenKind(child, JavaTokenType.STATIC_KEYWORD))
-                continue;
-
-            SyntaxNode importTarget = JavaSemanticAnalyzer.directChild(child, JavaSyntaxKinds.IMPORT_TARGET.id());
-            String qualified = importTarget == null ? null : JavaSemanticAnalyzer.canonicalQualifiedName(importTarget);
-            if (qualified == null || qualified.isBlank())
-                continue;
-
-            if (qualified.endsWith(".*")) {
-                String wildcardCandidate = qualified.substring(0, qualified.length() - 2) + "." + simpleName;
-                if (typeExists(wildcardCandidate, projectIndex))
-                    return wildcardCandidate;
-            } else if (simpleName.equals(JavaSemanticAnalyzer.lastSegment(qualified)))
-                return qualified;
-
-        }
-
-        String currentPackage = currentPackageName(root);
-        if (!currentPackage.isBlank()) {
-            String inPackage = currentPackage + "." + simpleName;
-            if (typeExists(inPackage, projectIndex))
-                return inPackage;
-        }
-
-        String javaLang = "java.lang." + simpleName;
-        if (typeExists(javaLang, projectIndex))
-            return javaLang;
-
-        if (typeExists(text, projectIndex))
-            return text;
-
-        return null;
-    }
-
-    private @Nullable Symbol enclosingOrRootTypeBySimpleName(SemanticModel model, String simpleName) {
-        Deque<SyntaxNode> stack = new ArrayDeque<>();
-        stack.push(model.syntaxTree().root());
-        while (!stack.isEmpty()) {
-            ActivityCheckpoint.poll(activityCheck);
-            SyntaxNode node = stack.pop();
-            Symbol symbol = model.declaredSymbol(node).orElse(null);
-            if (symbol != null && isTypeSymbol(symbol.kind()) && simpleName.equals(symbol.simpleName()))
-                return symbol;
-
-            List<SyntaxNode> children = node.children();
-            for (int index = children.size() - 1; index >= 0; index--) {
-                ActivityCheckpoint.poll(activityCheck);
-                stack.push(children.get(index));
-            }
-        }
-
-        return null;
-    }
-
-    private boolean typeExists(String qualifiedName, @Nullable JavaSymbolIndex projectIndex) {
-        if (qualifiedName == null || qualifiedName.isBlank())
-            return false;
-
-        if (projectIndex != null)
-            return !projectIndex.lookupQualifiedName(qualifiedName).isEmpty();
-
-        return JavaSemanticAnalyzer.loadJdkQualifiedTypeNames(activityCheck).contains(qualifiedName);
-    }
-
-    private @Nullable ClassStub lookupBinaryClassStub(
-        String qualifiedName,
-        @Nullable JavaSymbolIndex projectIndex
-    ) {
-        if (qualifiedName == null || qualifiedName.isBlank())
-            return null;
-
-        if (projectIndex != null)
-            return projectIndex.lookupClassStub(qualifiedName);
-
-        return JavaSemanticAnalyzer.loadJdkClassStubsByQualifiedName(activityCheck).get(qualifiedName);
-    }
-
-    private @Nullable SyntaxNode findDeepestNodeContaining(SyntaxNode node, int offset) {
-        if (offset < node.start() || offset >= node.end())
-            return null;
-
-        for (SyntaxNode child : node.children()) {
-            ActivityCheckpoint.poll(activityCheck);
-            SyntaxNode match = findDeepestNodeContaining(child, offset);
-            if (match != null)
-                return match;
-        }
-
-        return node;
-    }
-
-    private String currentPackageName(SyntaxNode root) {
-        for (SyntaxNode child : root.children()) {
-            ActivityCheckpoint.poll(activityCheck);
-            if (!JavaSyntaxKinds.PACKAGE_DECLARATION.id().equals(child.kind().id()))
-                continue;
-
-            SyntaxNode qualifiedName = JavaSemanticAnalyzer.directChild(child, JavaSyntaxKinds.QUALIFIED_NAME.id());
-            String text = qualifiedName == null ? null : JavaSemanticAnalyzer.canonicalQualifiedName(qualifiedName);
-            return text == null ? "" : text;
-        }
-
-        return "";
-    }
-
     private @Nullable String ownerQualifiedName(@Nullable String qualifiedName) {
         if (qualifiedName == null || qualifiedName.isBlank())
             return null;
@@ -808,6 +1000,9 @@ public final class JavaSemanticCompletionEngine {
     }
 
     private record TypeDeclarationInfo(SymbolKind kind, List<String> directSupertypes) {
+    }
+
+    private record EnclosingType(String qualifiedName, boolean staticOnly) {
     }
 
     private record CompletionTarget(String ownerQualifiedName, boolean staticContext) {

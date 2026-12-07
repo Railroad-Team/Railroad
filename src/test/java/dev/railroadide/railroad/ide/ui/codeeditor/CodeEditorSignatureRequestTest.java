@@ -41,6 +41,7 @@ import javafx.geometry.Bounds;
 import javafx.scene.Node;
 import javafx.scene.Parent;
 import javafx.stage.Popup;
+import javafx.scene.layout.Region;
 
 import static dev.railroadide.railroad.ide.ui.codeeditor.CodeEditorRequestTestSupport.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -186,6 +187,44 @@ public class CodeEditorSignatureRequestTest {
     }
 
     @Test
+    public void typingAnOpeningParenthesisShowsParametersWithAutomaticHintsOff() throws Exception {
+        try (Fixture fixture = open(context -> help(context, "call"))) {
+            TestEditor editor = fixture.editor;
+            int caret = onFx(() -> {
+                Settings.AUTOMATIC_PARAMETER_HINTS.setValue(false);
+                editor.eligible = true;
+                int end = editor.getText().indexOf("call(") + "call(".length();
+                editor.replaceText(end - 1, editor.getText().indexOf(')', end) + 1, "");
+                editor.moveTo(end - 1);
+                return end;
+            });
+
+            awaitRequests(editor.featureRequests);
+            assertTrue(fixture.provider.requests.isEmpty());
+            onFx(() -> {
+                editor.insertText(caret - 1, "()");
+                editor.moveTo(caret);
+                return null;
+            });
+
+            assertEquals(caret, fixture.nextRequest().caret());
+            awaitRequests(editor.featureRequests);
+            onFx(() -> {
+                assertTrue(editor.signaturePopup.isShowing());
+                editor.insertText(caret, "x");
+                return null;
+            });
+
+            fixture.nextRequest();
+            awaitRequests(editor.featureRequests);
+            onFx(() -> {
+                assertTrue(editor.signaturePopup.isShowing(), "Hints opened by the parenthesis follow the call");
+                return null;
+            });
+        }
+    }
+
+    @Test
     public void parameterPopupKeepsLongRowsOnOneLineWhenTheScreenHasRoom() throws Exception {
         String name = "longParameterName".repeat(8);
         var signature = new SignatureHelp("Example", "Example", "call",
@@ -278,6 +317,70 @@ public class CodeEditorSignatureRequestTest {
             }
         } finally {
             Settings.PARAMETER_POPUP_POSITION.setValue(previous);
+        }
+    }
+
+    @Test
+    public void parameterInfoMovesToTheOtherSideOfAnOpenCompletionList() throws Exception {
+        ParameterPopupPosition previous = Settings.PARAMETER_POPUP_POSITION.getValue();
+        try (Fixture fixture = open(context -> help(context, "call"))) {
+            onFx(() -> {
+                Settings.PARAMETER_POPUP_POSITION.setValue(ParameterPopupPosition.BELOW);
+                fixture.stage.centerOnScreen();
+                fixture.editor.moveTo(fixture.editor.getText().indexOf("call(") + "call(".length());
+                return null;
+            });
+
+            fixture.request();
+            awaitRequests(fixture.editor.featureRequests);
+            onFx(() -> {
+                TestEditor editor = fixture.editor;
+                Bounds caret = editor.getCaretBounds().orElseThrow();
+                var completion = new Popup();
+                completion.getContent().add(new Region());
+                completion.show(editor, caret.getMinX(), caret.getMaxY() + 3);
+                try {
+                    editor.activeCompletionPopup.set(completion);
+                    editor.invoke("positionSignaturePopup", new Class<?>[0], new Object[0]);
+                    Popup popup = editor.signaturePopup;
+                    assertTrue(popup.getY() + popup.getHeight() <= caret.getMinY(),
+                        "Parameter info must not cover a completion list below the caret");
+
+                    editor.activeCompletionPopup.set(null);
+                    editor.invoke("positionSignaturePopup", new Class<?>[0], new Object[0]);
+                    assertTrue(popup.getY() >= caret.getMaxY(), "Closing the list restores the preferred side");
+                } finally {
+                    editor.activeCompletionPopup.set(null);
+                    completion.hide();
+                }
+
+                return null;
+            });
+        } finally {
+            Settings.PARAMETER_POPUP_POSITION.setValue(previous);
+        }
+    }
+
+    @Test
+    public void escapeClosesAnOpenCompletionListBeforeParameterInfo() throws Exception {
+        try (Fixture fixture = open(context -> help(context, "call"))) {
+            fixture.request();
+            awaitRequests(fixture.editor.featureRequests);
+            onFx(() -> {
+                TestEditor editor = fixture.editor;
+                var completion = new Popup();
+                completion.getContent().add(new Region());
+                completion.show(editor, 0, 0);
+                editor.activeCompletionPopup.set(completion);
+                editor.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.ESCAPE, false, false, false,
+                    false));
+                assertFalse(completion.isShowing());
+                assertTrue(editor.signaturePopup.isShowing());
+                editor.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.ESCAPE, false, false, false,
+                    false));
+                assertFalse(editor.signaturePopup.isShowing());
+                return null;
+            });
         }
     }
 
@@ -622,7 +725,7 @@ public class CodeEditorSignatureRequestTest {
         var store = new DefaultDocumentStore("test", new WorkspaceConfigurationSnapshot(0, Set.of()));
         var provider = new ControlledProvider(computation);
         Fixture fixture = onFx(() -> {
-            BlockingQueue<Throwable> failures = new LinkedBlockingQueue<Throwable>();
+            BlockingQueue<Throwable> failures = new LinkedBlockingQueue<>();
             Thread.UncaughtExceptionHandler previousHandler = Thread.currentThread().getUncaughtExceptionHandler();
             Thread.currentThread().setUncaughtExceptionHandler((_, failure) -> failures.add(failure));
             Project project = new RailroadProject(directory, "Signature request", new WritableImage(1, 1));

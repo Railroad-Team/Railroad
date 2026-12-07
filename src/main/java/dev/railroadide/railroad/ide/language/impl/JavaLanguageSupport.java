@@ -9,6 +9,10 @@ import dev.railroadide.railroad.ide.language.impl.index.JavaAnalysisContextProvi
 import dev.railroadide.railroad.ide.sst.project.JavaLibrarySources;
 import dev.railroadide.railroad.ide.language.impl.index.JavaLanguageIndexContextContributor;
 import dev.railroadide.railroad.ide.language.impl.index.JavaProjectLanguageIndexer;
+import dev.railroadide.railroad.ide.language.index.ProjectLanguageIndexService.Session;
+import dev.railroadide.railroad.ide.language.index.WorkspaceConfigurationParticipant;
+import dev.railroadide.railroad.ide.language.jvm.JvmDeclarationProvider;
+import dev.railroadide.railroad.ide.sst.document.api.WorkspaceConfigurationSnapshot;
 import dev.railroadide.railroad.ide.signature.JavaSignatureHelpProvider;
 import dev.railroadide.railroad.ide.sst.document.api.DocumentId;
 import dev.railroadide.railroad.ide.sst.impl.java.JavaSstServices;
@@ -17,12 +21,15 @@ import dev.railroadide.railroad.ide.sst.project.JavaProjectSemanticPersistence;
 import dev.railroadide.railroad.ide.sst.provider.api.*;
 import dev.railroadide.railroad.ide.sst.request.api.FeatureResult;
 import dev.railroadide.railroad.ide.syntaxhighlighting.TreeSitterJavaSyntaxHighlighting;
-import dev.railroadide.railroad.ide.ui.JavaCodeEditorPane;
+import dev.railroadide.railroad.ide.ui.JavaEditorFeatures;
+import dev.railroadide.railroad.ide.ui.codeeditor.CodeEditorPane;
 import dev.railroadide.railroad.ide.ui.codeeditor.CodeEditorConfig;
 import dev.railroadide.railroad.plugin.spi.dto.Project;
 import dev.railroadide.railroad.utility.ShutdownHooks;
 
 import java.nio.file.Path;
+import java.util.List;
+import java.util.function.Supplier;
 import java.util.Set;
 
 /**
@@ -48,7 +55,7 @@ public final class JavaLanguageSupport extends BaseLanguageSupport {
 
     @Override
     public EditorOpenView open(Project project, DocumentId documentId, Path file) {
-        var editorPane = new JavaCodeEditorPane(
+        var editorPane = new CodeEditorPane(
             project,
             documentId,
             file,
@@ -63,16 +70,21 @@ public final class JavaLanguageSupport extends BaseLanguageSupport {
             SstCapabilities.INDEX_QUERY, SstCapabilities.DIAGNOSTICS,
             SstCapabilities.COMPLETION, SstCapabilities.SIGNATURE_HELP, LanguageCapabilities.INDEXER,
             LanguageCapabilities.PERSISTENCE, LanguageCapabilities.INDEX_CONTEXT, LanguageCapabilities.INDEX_WARMUP,
-            LanguageCapabilities.HIGHLIGHTING, SstCapabilities.NAVIGATION, SstCapabilities.RENAME,
+            LanguageCapabilities.WORKSPACE_CONFIGURATION,
+            LanguageCapabilities.HIGHLIGHTING, LanguageCapabilities.EDITOR_FEATURES, SstCapabilities.NAVIGATION,
+            SstCapabilities.RENAME,
             SstCapabilities.CODE_ACTIONS);
     }
 
     @Override
     public LanguageSession openSession(LanguageSessionContext context) {
         Project project = context.services().find(LanguageCapabilities.PROJECT).orElseThrow();
-        var semantics = new JavaSstServices(JavaLibrarySources.shared(), ANALYSIS_CONTEXT_PROVIDER::index);
+        Supplier<List<JvmDeclarationProvider>> foreign = () -> JvmDeclarationProvider.of(project);
+        var semantics = new JavaSstServices(JavaLibrarySources.shared(),
+            request -> ANALYSIS_CONTEXT_PROVIDER.index(request, foreign));
         return new LanguageSession(CapabilityRegistry.builder()
             .add(LanguageCapabilities.HIGHLIGHTING, TreeSitterJavaSyntaxHighlighting::computeHighlighting)
+            .add(LanguageCapabilities.EDITOR_FEATURES, new JavaEditorFeatures())
             .add(SstCapabilities.DIAGNOSTICS, new JavaDiagnosticsProvider(project, null, semantics::capture))
             .add(SstCapabilities.COMPLETION, new JavaCompletionProvider(project, null, semantics::capture))
             .add(SstCapabilities.SIGNATURE_HELP, new JavaSignatureHelpProvider(semantics::capture))
@@ -84,10 +96,28 @@ public final class JavaLanguageSupport extends BaseLanguageSupport {
             .add(LanguageCapabilities.PERSISTENCE, new JavaProjectSemanticPersistence())
             .add(LanguageCapabilities.INDEX_CONTEXT, new JavaLanguageIndexContextContributor())
             .add(LanguageCapabilities.INDEX_WARMUP, ANALYSIS_CONTEXT_PROVIDER::index)
+            .add(LanguageCapabilities.WORKSPACE_CONFIGURATION, new JavaWorkspaceConfigurationParticipant())
             .add(SstCapabilities.NAVIGATION, semantics)
             .add(SstCapabilities.RENAME, semantics)
             .add(SstCapabilities.CODE_ACTIONS, semantics)
             .build());
+    }
+
+    private static final class JavaWorkspaceConfigurationParticipant implements WorkspaceConfigurationParticipant {
+        @Override
+        public WorkspaceConfigurationSnapshot prepare(Session session, WorkspaceConfigurationSnapshot configuration) {
+            return ANALYSIS_CONTEXT_PROVIDER.prepareConfiguration(session, configuration);
+        }
+
+        @Override
+        public void adopt(Session session, WorkspaceConfigurationSnapshot configuration) {
+            ANALYSIS_CONTEXT_PROVIDER.adoptConfiguration(session, configuration);
+        }
+
+        @Override
+        public void release(Session session) {
+            ANALYSIS_CONTEXT_PROVIDER.closeSession(session);
+        }
     }
 
     /**

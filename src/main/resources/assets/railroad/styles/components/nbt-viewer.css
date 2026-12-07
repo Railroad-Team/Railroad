@@ -1,0 +1,85 @@
+.nbt-viewer {
+    -fx-background-color: -color-bg-default;
+}
+
+.nbt-viewer .nbt-viewer-tree {
+    -fx-background-color: transparent;
+    -fx-background-insets: 0;
+    -fx-border-width: 0;
+    -fx-padding: 0;
+}
+
+.nbt-viewer .nbt-viewer-tree .tree-cell {
+    -fx-indent: 0.75em;
+}
+
+.nbt-viewer .nbt-row .label {
+    -fx-padding: 0;
+    -fx-text-fill: -color-cell-fg;
+}
+
+.nbt-viewer .nbt-row .nbt-name:unnamed {
+    -fx-text-fill: -color-fg-subtle;
+    -fx-font-style: italic;
+}
+
+.nbt-viewer .nbt-row .nbt-byte,
+.nbt-viewer .nbt-row .nbt-short,
+.nbt-viewer .nbt-row .nbt-int,
+.nbt-viewer .nbt-row .nbt-long,
+.nbt-viewer .nbt-row .nbt-float,
+.nbt-viewer .nbt-row .nbt-double {
+    -fx-text-fill: -color-accent-fg;
+}
+
+.nbt-viewer .nbt-row .nbt-string {
+    -fx-text-fill: -color-success-fg;
+}
+
+.nbt-viewer .nbt-row .nbt-byte-array,
+.nbt-viewer .nbt-row .nbt-int-array,
+.nbt-viewer .nbt-row .nbt-long-array,
+.nbt-viewer .nbt-row .nbt-list,
+.nbt-viewer .nbt-row .nbt-compound {
+    -fx-text-fill: -color-fg-muted;
+}
+
+.nbt-viewer .nbt-row:show-more {
+    -fx-cursor: hand;
+}
+
+.nbt-viewer .nbt-row:show-more .nbt-name {
+    -fx-text-fill: -color-accent-fg;
+}
+
+.nbt-viewer .tree-cell:hover .nbt-row:show-more .nbt-name {
+    -fx-underline: true;
+}
+
+.nbt-viewer .nbt-row:show-more .nbt-remaining {
+    -fx-text-fill: -color-fg-muted;
+}
+
+.nbt-viewer .nbt-viewer-message {
+    -fx-padding: 1.5em;
+    -fx-text-fill: -color-fg-muted;
+    -fx-font-size: 1.1em;
+}
+
+.nbt-viewer .nbt-row .nbt-editor {
+    -fx-pref-width: 24em;
+    -fx-padding: 1px 5px;
+    -fx-background-color: -color-bg-inset;
+    -fx-background-radius: 3px;
+    -fx-border-color: -color-accent-emphasis;
+    -fx-border-radius: 3px;
+    -fx-text-fill: -color-fg-default;
+}
+
+.nbt-viewer .nbt-row .nbt-editor:invalid {
+    -fx-border-color: -color-danger-emphasis;
+}
+
+.nbt-viewer .nbt-row .nbt-edit-error {
+    -fx-text-fill: -color-danger-fg;
+}

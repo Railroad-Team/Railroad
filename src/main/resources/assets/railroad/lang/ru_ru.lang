@@ -29,6 +29,8 @@ railroad.generic.browse=Обзор
 railroad.generic.enable=Включить
 railroad.generic.disable=Выключить
 railroad.generic.dismiss=Отклонить
+railroad.generic.proceed=Продолжить
+railroad.generic.error=Ошибка
 railroad.generic.unknown=Неизвестно
 
 # =============================================================================
@@ -664,6 +666,7 @@ railroad.mapping_channel.mcp=MCP
 railroad.mapping_channel.yarn=Yarn
 railroad.mapping_channel.official=Официальные (Mojmaps)
 railroad.mapping_channel.parchment=Parchment
+railroad.ide.completion.static_description=%s (статический символ)
 
 railroad.open_project.title=Открыть проект
 railroad.open_project.prompt=Где открыть проект?

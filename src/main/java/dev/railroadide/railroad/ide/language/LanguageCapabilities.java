@@ -3,6 +3,8 @@ package dev.railroadide.railroad.ide.language;
 import dev.railroadide.railroad.ide.language.index.*;
 import dev.railroadide.railroad.ide.sst.provider.api.CapabilityKey;
 import dev.railroadide.railroad.plugin.spi.dto.Project;
+import dev.railroadide.railroad.ide.language.jvm.JvmDeclarationProvider;
+import dev.railroadide.railroad.ide.ui.codeeditor.EditorFeatures;
 import dev.railroadide.railroad.ide.ui.codeeditor.SyntaxHighlightingProvider;
 
 /**
@@ -33,12 +35,29 @@ public final class LanguageCapabilities {
      */
     public static final CapabilityKey<IndexWarmup> INDEX_WARMUP = new CapabilityKey<>("railroad:index-warmup",
         IndexWarmup.class);
+    /**
+     * Session service that derives settings for, and adopts, each published workspace configuration.
+     */
+    public static final CapabilityKey<WorkspaceConfigurationParticipant> WORKSPACE_CONFIGURATION = new CapabilityKey<>(
+        "railroad:workspace-configuration", WorkspaceConfigurationParticipant.class);
+
+    /**
+     * Session service that describes the classes a JVM language's sources declare to other JVM languages.
+     */
+    public static final CapabilityKey<JvmDeclarationProvider> JVM_DECLARATIONS = new CapabilityKey<>(
+        "railroad:jvm-declarations", JvmDeclarationProvider.class);
 
     /**
      * Session service that supplies syntax styles for the editor.
      */
     public static final CapabilityKey<SyntaxHighlightingProvider> HIGHLIGHTING = new CapabilityKey<>(
         "railroad:highlighting", SyntaxHighlightingProvider.class);
+
+    /**
+     * Session service that adds language-specific decorations and typing rules to open code editors.
+     */
+    public static final CapabilityKey<EditorFeatures> EDITOR_FEATURES = new CapabilityKey<>(
+        "railroad:editor-features", EditorFeatures.class);
 
     private LanguageCapabilities() {
     }

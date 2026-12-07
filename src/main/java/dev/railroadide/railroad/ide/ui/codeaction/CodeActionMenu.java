@@ -1,14 +1,18 @@
 package dev.railroadide.railroad.ide.ui.codeaction;
 
 import dev.railroadide.railroad.Railroad;
+import dev.railroadide.railroad.ide.sst.document.api.DocumentUri;
 import dev.railroadide.railroad.ide.sst.edit.api.WorkspaceEditPreview;
 import dev.railroadide.railroad.ide.sst.edit.api.WorkspaceEditProblem;
 import dev.railroadide.railroad.ide.sst.edit.api.WorkspaceEditResult;
 import dev.railroadide.railroad.ide.sst.provider.api.CodeAction;
+import dev.railroadide.railroad.ide.ui.codeeditor.SyntaxHighlightingProvider;
 import dev.railroadide.railroad.ide.ui.refactor.WorkspaceEditPreviewView;
 import dev.railroadide.railroad.localization.L18n;
+import dev.railroadide.railroad.ui.RRButton;
 import dev.railroadide.railroad.ui.RRListView;
-import dev.railroadide.railroad.ui.RRVBox;
+import dev.railroadide.railroad.ui.localized.LocalizedLabel;
+import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
@@ -16,8 +20,14 @@ import javafx.scene.control.Tooltip;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.input.MouseButton;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.VBox;
+import javafx.scene.text.Text;
 import javafx.stage.Popup;
 import org.jspecify.annotations.Nullable;
+import org.kordamp.ikonli.fontawesome6.FontAwesomeSolid;
+import org.kordamp.ikonli.javafx.FontIcon;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -26,16 +36,21 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletionException;
+import java.util.function.Function;
 
 /**
  * Popup listing the code actions of one discovery. The selected action is resolved lazily and its changes are
- * previewed below the list; Enter or a double click applies it. Changes reaching beyond the edited document, or
- * annotated as needing confirmation, must be confirmed with a second Enter. Unavailable actions are listed with their
+ * previewed below the list. Apply, Enter, or a double click applies the selected action. Changes reaching beyond the
+ * edited document, or annotated as needing confirmation, require confirmation. Unavailable actions show their
  * reason and are never applied.
  * <p>
  * The menu is keyboard driven: Up and Down select, Enter applies and Escape closes. Call on the JavaFX thread.
  */
 public final class CodeActionMenu implements AutoCloseable {
+    private static final double MIN_WIDTH = 380;
+    private static final double MAX_WIDTH = 820;
+    private static final double MAX_PREVIEW_HEIGHT = 340;
+
     private final CodeActionController controller;
     private final CodeActionController.Discovery discovery;
     private final Runnable onApplied;
@@ -43,6 +58,9 @@ public final class CodeActionMenu implements AutoCloseable {
     private final RRListView<CodeAction> list = new RRListView<>();
     private final Label status = new Label();
     private final WorkspaceEditPreviewView preview = new WorkspaceEditPreviewView();
+    private final VBox previewPane = new VBox(preview);
+    private final VBox content = new VBox();
+    private final RRButton apply = RRButton.primary("railroad.code_actions.apply");
     private final Map<CodeAction, CodeActionController.Resolution> resolutions = new HashMap<>();
     private @Nullable CodeAction pendingChoice;
     private @Nullable CodeAction confirmed;
@@ -67,19 +85,55 @@ public final class CodeActionMenu implements AutoCloseable {
             throw new IllegalArgumentException("A code action menu needs actions");
 
         list.getStyleClass().add("code-action-list");
-        list.setCellFactory(_ -> new ActionCell());
+        list.setAnimationsEnabled(false);
+        list.setCellFactory(_ -> {
+            var cell = new ActionCell();
+            cell.setOnMouseClicked(event -> {
+                if (!cell.isEmpty() && event.getButton() == MouseButton.PRIMARY && event.getClickCount() == 2) {
+                    choose();
+                }
+            });
+
+            return cell;
+        });
+
         list.getItems().setAll(discovery.actions());
-        list.setFixedCellSize(28);
-        list.setPrefHeight(Math.min(discovery.actions().size(), 8) * 28 + 4);
-        list.setPrefWidth(520);
+        list.setFixedCellSize(30);
+        list.setPrefHeight(Math.min(discovery.actions().size(), 6) * list.getFixedCellSize());
         list.getSelectionModel().selectedItemProperty().addListener((_, _, selected) -> {
+            pendingChoice = null;
             confirmed = null;
+            apply.setLocalizedText("railroad.code_actions.apply");
+            apply.setDisable(true);
             if (selected != null) {
                 requestResolution(selected);
             }
         });
 
-        list.addEventFilter(KeyEvent.KEY_PRESSED, event -> {
+        var title = new LocalizedLabel("railroad.code_actions.title");
+        var header = new HBox(8, new FontIcon(FontAwesomeSolid.LIGHTBULB), title);
+        header.getStyleClass().add("code-action-header");
+        header.setAlignment(Pos.CENTER_LEFT);
+
+        status.getStyleClass().add("code-action-status");
+        status.setWrapText(true);
+        status.setMinWidth(0);
+        status.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(status, Priority.ALWAYS);
+        apply.getStyleClass().add("code-action-apply");
+        apply.setOnAction(_ -> choose());
+        var footer = new HBox(12, status, apply);
+        footer.getStyleClass().add("code-action-footer");
+        footer.setAlignment(Pos.CENTER_LEFT);
+
+        preview.getStyleClass().add("code-action-preview");
+        preview.setMaxHeight(MAX_PREVIEW_HEIGHT);
+        previewPane.getStyleClass().add("code-action-preview-pane");
+        previewPane.managedProperty().bind(previewPane.visibleProperty());
+        previewPane.setVisible(false);
+        content.getChildren().setAll(header, list, previewPane, footer);
+        content.getStyleClass().add("code-action-menu");
+        content.addEventFilter(KeyEvent.KEY_PRESSED, event -> {
             if (event.getCode() == KeyCode.ENTER) {
                 choose();
                 event.consume();
@@ -89,25 +143,12 @@ public final class CodeActionMenu implements AutoCloseable {
             }
         });
 
-        list.setOnMouseClicked(event -> {
-            if (event.getButton() == MouseButton.PRIMARY && event.getClickCount() == 2) {
-                choose();
-            }
-        });
-
-        status.getStyleClass().add("code-action-status");
-        status.setWrapText(true);
-        status.setMaxWidth(520);
-        preview.getStyleClass().add("code-action-preview");
-        preview.setPrefSize(520, 140);
-
-        var content = new RRVBox(6, list, status, preview);
-        content.getStyleClass().add("code-action-menu");
         popup.getContent().add(content);
         popup.setAutoHide(true);
         popup.setHideOnEscape(true);
         popup.setOnHidden(_ -> close());
-        list.getSelectionModel().selectFirst();
+        list.getSelectionModel().select(discovery.actions().stream().filter(CodeAction::available)
+            .findFirst().orElse(discovery.actions().getFirst()));
     }
 
     /**
@@ -123,6 +164,7 @@ public final class CodeActionMenu implements AutoCloseable {
 
         if (owner.getScene() != null && owner.getScene().getWindow() != null
             && owner.getScene().getWindow().isShowing()) {
+            fitWidth();
             popup.show(owner, screenX, screenY);
         }
 
@@ -183,6 +225,7 @@ public final class CodeActionMenu implements AutoCloseable {
             }
 
             status.setText(String.join("\n", reasons));
+            apply.setLocalizedText("railroad.code_actions.apply_confirmed");
             return;
         }
 
@@ -211,7 +254,17 @@ public final class CodeActionMenu implements AutoCloseable {
     }
 
     /**
-     * Returns the previewed changes of the selected action.
+     * Sets how the previewed code is syntax highlighted.
+     *
+     * @param highlighting provider for a document's language, returning null to leave it unhighlighted
+     * @see WorkspaceEditPreviewView#highlighting
+     */
+    public void setPreviewHighlighting(Function<DocumentUri, @Nullable SyntaxHighlightingProvider> highlighting) {
+        preview.setHighlighting(highlighting);
+    }
+
+    /**
+     * Returns the previewed changes of the selected action, as {@link WorkspaceEditPreviewView#lines()} describes them.
      *
      * @return preview lines in display order
      */
@@ -243,6 +296,7 @@ public final class CodeActionMenu implements AutoCloseable {
     private void requestResolution(CodeAction action) {
         status.getStyleClass().remove("code-action-error");
         preview.clear();
+        previewPane.setVisible(false);
         CodeActionController.Resolution cached = resolutions.get(action);
         if (cached != null) {
             showResolution(cached);
@@ -286,11 +340,16 @@ public final class CodeActionMenu implements AutoCloseable {
 
     private void showResolution(CodeActionController.Resolution resolution) {
         preview.clear();
-        if (resolution.preview() != null) {
-            preview.show(resolution.preview());
+        WorkspaceEditPreview changes = resolution.preview();
+        previewPane.setVisible(changes != null);
+        if (changes != null) {
+            preview.show(changes);
         }
 
+        fitWidth();
+
         boolean ready = resolution.status() == CodeActionController.Status.READY;
+        apply.setDisable(!ready);
         status.getStyleClass().remove("code-action-error");
         if (!ready) {
             status.getStyleClass().add("code-action-error");
@@ -299,7 +358,22 @@ public final class CodeActionMenu implements AutoCloseable {
         status.setText(ready ? L18n.localize("railroad.code_actions.ready") : resolution.message());
     }
 
+    /**
+     * Widens the menu to show its action titles and previewed code without truncation, within limits.
+     */
+    private void fitWidth() {
+        var measure = new Text();
+        double titles = list.getItems().stream().mapToDouble(action -> {
+            measure.setText(action.title());
+            return measure.getLayoutBounds().getWidth();
+        }).max().orElse(0) + 64;
+        double changes = previewPane.isVisible() ? preview.prefWidth(-1) + 26 : 0;
+        content.setPrefWidth(Math.clamp(Math.max(titles, changes), MIN_WIDTH, MAX_WIDTH));
+    }
+
     private static final class ActionCell extends ListCell<CodeAction> {
+        private final FontIcon icon = new FontIcon();
+
         @Override
         protected void updateItem(CodeAction item, boolean empty) {
             super.updateItem(item, empty);
@@ -307,14 +381,18 @@ public final class CodeActionMenu implements AutoCloseable {
             setTooltip(null);
             if (empty || item == null) {
                 setText(null);
+                setGraphic(null);
                 return;
             }
 
-            setText(item.available() ? item.title() : item.title() + " — " + item.unavailableReason());
+            setText(item.title());
+            setGraphic(icon);
+            icon.setIconCode(item.available() ? FontAwesomeSolid.ANGLE_RIGHT : FontAwesomeSolid.BAN);
             if (!item.available()) {
                 getStyleClass().add("code-action-unavailable");
                 setTooltip(new Tooltip(item.unavailableReason()));
             } else if (item.preferred()) {
+                icon.setIconCode(FontAwesomeSolid.STAR);
                 getStyleClass().add("code-action-preferred");
             }
         }

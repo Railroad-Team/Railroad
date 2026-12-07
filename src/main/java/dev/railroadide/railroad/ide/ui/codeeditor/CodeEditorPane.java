@@ -1,6 +1,8 @@
 package dev.railroadide.railroad.ide.ui.codeeditor;
 
 import dev.railroadide.railroad.Railroad;
+import dev.railroadide.railroad.utility.javafx.JavaFXUtils;
+import dev.railroadide.railroad.utility.NameMatcher;
 import dev.railroadide.railroad.Services;
 import dev.railroadide.railroad.command.*;
 import dev.railroadide.railroad.ide.completion.CompletionItem;
@@ -21,6 +23,9 @@ import dev.railroadide.railroad.ide.ui.codeaction.CodeActionController;
 import dev.railroadide.railroad.ide.ui.codeaction.CodeActionMenu;
 import dev.railroadide.railroad.ide.ui.navigation.UsagesPane;
 import dev.railroadide.railroad.ide.ui.refactor.RenameDialog;
+import dev.railroadide.railroad.ide.ui.refactor.WorkspaceEditPreviewView;
+import dev.railroadide.railroad.ide.ui.refactor.InlineRenameEditor;
+import dev.railroadide.railroad.ide.ui.codeeditor.find.EditorFindHost;
 import dev.railroadide.railroad.localization.L18n;
 import dev.railroadide.railroad.plugin.spi.dto.Project;
 import dev.railroadide.railroad.settings.ParameterPopupPosition;
@@ -33,8 +38,10 @@ import io.github.palexdev.mfxresources.fonts.MFXFontIcon;
 import io.github.palexdev.mfxresources.fonts.fontawesome.FontAwesomeSolid;
 import javafx.animation.PauseTransition;
 import javafx.application.Platform;
+import javafx.event.EventHandler;
 import javafx.geometry.Bounds;
 import javafx.geometry.Point2D;
+import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.*;
 import javafx.scene.input.*;
@@ -47,15 +54,21 @@ import javafx.scene.text.TextFlow;
 import javafx.stage.Popup;
 import javafx.stage.PopupWindow;
 import javafx.stage.Screen;
+import org.fxmisc.flowless.VirtualFlow;
+import org.fxmisc.richtext.CharacterHit;
+import org.fxmisc.richtext.CodeArea;
 import org.fxmisc.richtext.event.MouseOverTextEvent;
 import org.fxmisc.richtext.model.PlainTextChange;
 import org.fxmisc.richtext.model.StyleSpan;
 import org.fxmisc.richtext.model.StyleSpans;
 import org.fxmisc.richtext.model.StyleSpansBuilder;
+import org.fxmisc.richtext.MultiChangeBuilder;
+import org.fxmisc.richtext.model.TwoDimensional.Bias;
 import org.jspecify.annotations.Nullable;
 import org.reactfx.Subscription;
 
 import java.nio.file.Path;
+import java.text.BreakIterator;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.CancellationException;
@@ -71,8 +84,9 @@ import javafx.geometry.Rectangle2D;
 
 /**
  * Provides a text editor with configurable highlighting, completion, diagnostics, and signature help.
+ * Language-specific decorations and typing rules come from the configured {@link EditorFeatures}.
  */
-public abstract class CodeEditorPane extends TextEditorPane {
+public class CodeEditorPane extends TextEditorPane {
     protected final Project project;
     protected final @Nullable CompletionProvider completionProvider;
     protected final @Nullable DiagnosticsProvider<TextEditorDiagnostic> diagnosticsProvider;
@@ -108,6 +122,8 @@ public abstract class CodeEditorPane extends TextEditorPane {
     protected final Popup diagnosticPopup = new Popup();
 
     private final CancellationToken providerLifetime;
+    private final EditorFeatures editorFeatures;
+    private @Nullable AutoCloseable installedEditorFeatures;
     private @Nullable CancellationTokenSource activeDiagnosticsCancellation;
     private @Nullable FeatureRequestContext activeDiagnosticsContext;
     // endregion
@@ -125,8 +141,11 @@ public abstract class CodeEditorPane extends TextEditorPane {
     // region Completion state
     protected final List<CompletionItem> completionCandidates = new ArrayList<>();
     protected volatile int completionReplacementStart = -1;
+    private @Nullable TemplateSession templateSession;
+    private boolean mirroringTemplateStop;
     protected final AtomicInteger completionGeneration = new AtomicInteger();
     protected final AtomicReference<Popup> activeCompletionPopup = new AtomicReference<>(null);
+    private boolean completionPending;
     protected final AtomicReference<RRListView<CompletionItem>> activeCompletionList = new AtomicReference<>(null);
     private int completionTriggerOffset = -1;
     private int completionPrefixEnd = -1;
@@ -147,6 +166,7 @@ public abstract class CodeEditorPane extends TextEditorPane {
     private @Nullable FeatureRequestContext activeSignatureContext;
     private boolean manualSignatureHelp;
     private boolean signatureEditPending;
+    private boolean signatureCallOpened;
     // endregion
 
     /**
@@ -163,6 +183,8 @@ public abstract class CodeEditorPane extends TextEditorPane {
     private @Nullable CancellationTokenSource activeRenameCancellation;
     private @Nullable FeatureRequestContext activeRenameContext;
     private @Nullable RenameDialog activeRenameDialog;
+    private @Nullable InlineRenameEditor inlineRename;
+    private @Nullable EditorFindHost renameHost;
     private static final Duration CODE_ACTION_BULB_DELAY = Duration.ofMillis(250);
     private final @Nullable CodeActionController codeActions;
     private final PauseTransition codeActionBulbDelay = new PauseTransition(
@@ -192,7 +214,7 @@ public abstract class CodeEditorPane extends TextEditorPane {
      * @throws NullPointerException if any argument is {@code null}
      */
     @SuppressWarnings("unchecked")
-    protected CodeEditorPane(Project project, DocumentId documentId, Path filePath, CodeEditorConfig config) {
+    public CodeEditorPane(Project project, DocumentId documentId, Path filePath, CodeEditorConfig config) {
         super(documentId, filePath, config.languageId());
         this.project = Objects.requireNonNull(project, "project");
         Objects.requireNonNull(filePath, "filePath");
@@ -204,6 +226,7 @@ public abstract class CodeEditorPane extends TextEditorPane {
         this.navigationProvider = config.navigationProvider();
         this.renameProvider = config.renameProvider();
         this.codeActionProvider = config.codeActionProvider();
+        this.editorFeatures = config.editorFeatures() != null ? config.editorFeatures() : EditorFeatures.DEFAULT;
         this.codeActions = codeActionProvider == null
             ? null
             : new CodeActionController(codeActionProvider, providerLifetime, this::getDocumentStore,
@@ -222,7 +245,7 @@ public abstract class CodeEditorPane extends TextEditorPane {
 
         signaturePopup.setAutoHide(false);
         signaturePopup.setAutoFix(true);
-        signaturePopup.setHideOnEscape(true);
+        signaturePopup.setHideOnEscape(false);
         signaturePopup.setOnHidden(_ -> resetSignatureHelp());
         signaturePopupContainer.getStyleClass().add("signature-help-container");
         signatureScroll.getStyleClass().add("signature-help-scroll");
@@ -246,6 +269,10 @@ public abstract class CodeEditorPane extends TextEditorPane {
             invalidateDiagnosticsRequest();
             invalidateNavigationRequest();
             invalidateRenameRequest();
+            if (activeRenameDialog == null) {
+                discardInlineRename();
+            }
+
             invalidateCodeActions();
             visibleDiagnostics = List.of();
             recomputeLineDecorations();
@@ -267,10 +294,7 @@ public abstract class CodeEditorPane extends TextEditorPane {
             installSignatureHelp();
         }
 
-        if (navigationProvider != null || renameProvider != null || codeActions != null
-            || signatureHelpProvider != null) {
-            KeybindHandler.registerCapture(KeybindContexts.of(KEYBIND_CONTEXT), this);
-        }
+        KeybindHandler.registerCapture(KeybindContexts.of(KEYBIND_CONTEXT), this);
 
         installNavigation();
         installRename();
@@ -278,7 +302,270 @@ public abstract class CodeEditorPane extends TextEditorPane {
         installContextMenu();
         installBracketHighlighting();
         installDiagnosticPopupHandlers();
+        installEditorFeatures();
+        addEventFilter(KeyEvent.KEY_TYPED, this::handleBracketTyping);
+        addEventFilter(KeyEvent.KEY_PRESSED, this::handleNewline);
+        addEventFilter(KeyEvent.KEY_PRESSED, this::handlePairDeletion);
+    }
 
+    private void handleBracketTyping(KeyEvent event) {
+        String typed = event.getCharacter();
+        if (event.isConsumed() || !isEditable() || typed.length() != 1)
+            return;
+
+        char bracket = typed.charAt(0);
+        Character closing = OPENING_BRACKETS.get(bracket);
+        Character opening = CLOSING_BRACKETS.get(bracket);
+        if (closing == null && opening == null) {
+            handlePairTyping(event, bracket);
+            return;
+        }
+
+        IndexRange selection = getSelection();
+        if (selection.getLength() != 0) {
+            if (closing != null) {
+                wrapSelection(selection, typed, closing.toString());
+                requestFollowCaret();
+                event.consume();
+            }
+
+            return;
+        }
+
+        int caret = getCaretPosition();
+        String text = getText();
+        if (closing != null && caret < text.length()) {
+            char next = text.charAt(caret);
+            if (!Character.isWhitespace(next) && ")]};,:\"'".indexOf(next) == -1)
+                return;
+        } else if (opening != null && (caret == text.length() || text.charAt(caret) != bracket
+            || findMatchingBackward(text, caret, opening) < 0))
+            return;
+
+        if (!editorFeatures().allowsBracketPairing(text.substring(0, caret) + bracket))
+            return;
+
+        if (closing != null) {
+            insertText(caret, typed + closing);
+        }
+
+        moveTo(caret + 1);
+        requestFollowCaret();
+        event.consume();
+    }
+
+    private void handlePairTyping(KeyEvent event, char typed) {
+        EditorFeatures features = editorFeatures();
+        String text = getText();
+        IndexRange selection = getSelection();
+        if (selection.getLength() != 0) {
+            Character closing = features.closingPair(text, selection.getStart(), typed);
+            if (closing != null) {
+                wrapSelection(selection, String.valueOf(typed), closing.toString());
+                requestFollowCaret();
+                event.consume();
+            }
+
+            return;
+        }
+
+        int caret = getCaretPosition();
+        if (caret < text.length() && text.charAt(caret) == typed && features.overtypesClosingPair(text, caret, typed)) {
+            moveTo(caret + 1);
+        } else {
+            Character closing = features.closingPair(text, caret, typed);
+            if (closing == null || caret < text.length() && !canPrecedeInsertedPair(text.charAt(caret)))
+                return;
+
+            insertText(caret, String.valueOf(typed) + closing);
+            moveTo(caret + 1);
+        }
+
+        requestFollowCaret();
+        event.consume();
+    }
+
+    private static boolean canPrecedeInsertedPair(char next) {
+        return Character.isWhitespace(next) || ")]}>;,:".indexOf(next) >= 0;
+    }
+
+    private void handlePairDeletion(KeyEvent event) {
+        if (event.isConsumed() || event.getCode() != KeyCode.BACK_SPACE || !isEditable() || event.isShiftDown()
+            || event.isControlDown() || event.isAltDown() || event.isMetaDown() || getSelection().getLength() != 0)
+            return;
+
+        int caret = getCaretPosition();
+        String text = getText();
+        if (caret == 0 || caret >= text.length())
+            return;
+
+        EditorFeatures features = editorFeatures();
+        char before = text.charAt(caret - 1);
+        Character closing = OPENING_BRACKETS.get(before);
+        boolean pair = closing != null
+            ? closing == text.charAt(caret) && features.allowsBracketPairing(text.substring(0, caret))
+            : features.deletesPair(text, caret);
+        if (!pair)
+            return;
+
+        deleteText(caret - 1, caret + 1);
+        requestFollowCaret();
+        event.consume();
+    }
+
+    private void wrapSelection(IndexRange selection, String opening, String closing) {
+        int anchor = getAnchor();
+        int caret = getCaretPosition();
+        getUndoManager().preventMerge();
+        try {
+            createMultiChange(2)
+                .insertText(selection.getEnd(), closing)
+                .insertText(selection.getStart(), opening)
+                .commit();
+        } finally {
+            getUndoManager().preventMerge();
+        }
+
+        selectRange(anchor + opening.length(), caret + opening.length());
+    }
+
+    private void handleNewline(KeyEvent event) {
+        if (event.isConsumed() || event.getCode() != KeyCode.ENTER || !isEditable()
+            || event.isShiftDown() || event.isControlDown() || event.isAltDown() || event.isMetaDown())
+            return;
+
+        IndexRange selection = getSelection();
+        insertNewline(selection, indentationBefore(selection.getStart()));
+        requestFollowCaret();
+        event.consume();
+    }
+
+    private String indentationBefore(int offset) {
+        Position position = offsetToPosition(offset, Bias.Forward);
+        String line = getText(position.getMajor());
+        int indentEnd = 0;
+        while (indentEnd < position.getMinor() && isIndentationCharacter(line.charAt(indentEnd))) {
+            indentEnd++;
+        }
+
+        return line.substring(0, indentEnd);
+    }
+
+    private static boolean isIndentationCharacter(char character) {
+        return character == ' ' || character == '\t';
+    }
+
+    /**
+     * Deletes the selection or the preceding word and whitespace on the caret's line.
+     */
+    public void deletePreviousWordOnLine() {
+        if (!isEditable())
+            return;
+
+        IndexRange selection = getSelection();
+        if (selection.getLength() > 0) {
+            deleteText(selection.getStart(), selection.getEnd());
+        } else {
+            int column = getCaretColumn();
+            if (column == 0)
+                return;
+
+            String line = getText(getCurrentParagraph());
+            int wordEnd = column;
+            while (wordEnd > 0 && Character.isWhitespace(line.charAt(wordEnd - 1))) {
+                wordEnd--;
+            }
+
+            BreakIterator words = BreakIterator.getWordInstance(getLocale());
+            words.setText(line);
+            int wordStart = Math.max(0, words.preceding(wordEnd));
+            int caret = getCaretPosition();
+            deleteText(caret - column + wordStart, caret);
+        }
+
+        requestFollowCaret();
+    }
+
+    /**
+     * Replaces the selection with a newline and applies the current language's indentation rules.
+     *
+     * @param selection range to replace
+     * @param indentation leading spaces and tabs before the insertion point
+     */
+    protected void insertNewline(IndexRange selection, String indentation) {
+        String text = getText();
+        EditorFeatures features = editorFeatures();
+        int previous = selection.getStart() - 1;
+        while (previous >= 0 && isIndentationCharacter(text.charAt(previous))) {
+            previous--;
+        }
+
+        Character closing = previous < 0 ? null : OPENING_BRACKETS.get(text.charAt(previous));
+        if (closing == null || !features.isIndentingBracket(text, previous)) {
+            EditorFeatures.NewlineIndentation override = features.newlineIndentation(text, selection.getStart());
+            if (override != null) {
+                indentation = indentationBefore(override.anchorOffset());
+                if (override.indent()) {
+                    indentation += indentationUnit();
+                }
+            }
+
+            replaceText(selection, "\n" + indentation);
+            return;
+        }
+
+        String innerIndentation = indentation + indentationUnit();
+        int next = selection.getEnd();
+        while (next < text.length() && isIndentationCharacter(text.charAt(next))) {
+            next++;
+        }
+
+        if (next < text.length() && text.charAt(next) == closing) {
+            splitBracketPair(new IndexRange(selection.getStart(), next), indentation, innerIndentation);
+        } else {
+            replaceText(selection, "\n" + innerIndentation);
+        }
+    }
+
+    /**
+     * Inserts an indented line before a closing bracket and places the caret on the inner line.
+     *
+     * @param range selection and any intervening whitespace before the closing bracket
+     * @param indentation indentation of the closing bracket
+     * @param innerIndentation indentation of the inner line
+     */
+    protected final void splitBracketPair(IndexRange range, String indentation, String innerIndentation) {
+        replaceText(range, "\n" + innerIndentation + "\n" + indentation);
+        moveTo(range.getStart() + 1 + innerIndentation.length());
+    }
+
+    private void installEditorFeatures() {
+        if (editorFeatures == EditorFeatures.DEFAULT || providerLifetime.isCancellationRequested())
+            return;
+
+        try {
+            installedEditorFeatures = editorFeatures.install(this);
+        } catch (RuntimeException exception) {
+            Railroad.LOGGER.error("Failed to install editor features for {}", getFilePath(), exception);
+        }
+    }
+
+    /**
+     * Returns the language's editing rules, or the language-neutral defaults once the language provider has ended.
+     *
+     * @return editing rules in effect
+     */
+    public EditorFeatures editorFeatures() {
+        return providerLifetime.isCancellationRequested() ? EditorFeatures.DEFAULT : editorFeatures;
+    }
+
+    /**
+     * Returns the project whose files and workspace this editor displays.
+     *
+     * @return the owning project
+     */
+    public Project getProject() {
+        return project;
     }
 
     @Override
@@ -291,6 +578,18 @@ public abstract class CodeEditorPane extends TextEditorPane {
             return;
 
         codeEditorClosed = true;
+        AutoCloseable installed = installedEditorFeatures;
+        installedEditorFeatures = null;
+        if (installed != null) {
+            JavaFXUtils.runOnApplicationThread(() -> {
+                try {
+                    installed.close();
+                } catch (Exception exception) {
+                    Railroad.LOGGER.error("Failed to remove editor features for {}", getFilePath(), exception);
+                }
+            });
+        }
+
         workspaceFeaturesDelay.stop();
         if (workspaceSubscription != null) {
             workspaceSubscription.close();
@@ -312,6 +611,7 @@ public abstract class CodeEditorPane extends TextEditorPane {
             activeRenameDialog = null;
         }
 
+        discardInlineRename();
         invalidateCodeActions();
         if (codeActions != null) {
             codeActions.close();
@@ -762,6 +1062,23 @@ public abstract class CodeEditorPane extends TextEditorPane {
             return;
 
         caretPositionProperty().addListener((observable, previous, current) -> invalidateRenameRequest());
+        addEventFilter(KeyEvent.KEY_PRESSED, event -> {
+            if (event.getCode() == KeyCode.ESCAPE && activeRenameContext != null) {
+                invalidateRenameRequest();
+                event.consume();
+            }
+        });
+
+        sceneProperty().addListener((_, _, scene) -> {
+            if (scene == null) {
+                invalidateRenameRequest();
+                if (activeRenameDialog != null) {
+                    activeRenameDialog.close();
+                }
+
+                discardInlineRename();
+            }
+        });
     }
 
     private void invalidateRenameRequest() {
@@ -785,10 +1102,14 @@ public abstract class CodeEditorPane extends TextEditorPane {
     }
 
     /**
-     * Checks the symbol at the caret and, when it can be renamed, opens the rename dialog with a preview of every
-     * change; otherwise explains why it cannot be renamed. Call on the JavaFX thread.
+     * Starts editing the symbol and its linked occurrences inline. Call on the JavaFX thread.
      */
     public void rename() {
+        if (inlineRename != null) {
+            inlineRename.requestFocus();
+            return;
+        }
+
         invalidateRenameRequest();
         hideNavigationPopup();
 
@@ -827,7 +1148,7 @@ public abstract class CodeEditorPane extends TextEditorPane {
                 switch (result.value()) {
                     case RenamePreparation.Rejected rejected -> showNavigationMessage(
                         L18n.localize("railroad.editor.rename.rejected", rejected.reason()));
-                    case RenamePreparation.Renameable symbol -> openRenameDialog(
+                    case RenamePreparation.Renameable symbol -> startInlineRename(symbol,
                         new RenameDialog.Request(provider, providerLifetime, store, snapshot, offset, symbol,
                             Services.IDE_STATE::getWorkspaceEdits));
                 }
@@ -857,24 +1178,106 @@ public abstract class CodeEditorPane extends TextEditorPane {
             });
     }
 
-    private void openRenameDialog(RenameDialog.Request request) {
-        if (activeRenameDialog != null) {
-            activeRenameDialog.close();
+    private void startInlineRename(RenamePreparation.Renameable symbol, RenameDialog.Request request) {
+        EditorFindHost host = EditorFindHost.enclosing(this);
+        if (host == null || getScene() == null)
+            return;
+
+        hideAutoComplete();
+        hideSignatureHelp();
+        diagnosticPopup.hide();
+        var draft = new InlineRenameEditor(this, symbol, name -> reviewRename(request, name),
+            this::discardInlineRename);
+        renameHost = host;
+        inlineRename = draft;
+        ViewportAnchor viewport = ViewportAnchor.capture(this);
+        host.setRenamePreview(draft);
+        host.layout();
+        if (viewport != null) {
+            viewport.restore(draft);
         }
 
-        var dialog = new RenameDialog(request);
-        activeRenameDialog = dialog;
-        dialog.show(getScene() == null ? null : getScene().getWindow());
+        draft.scrollXToPixel(estimatedScrollXProperty().getValue());
+        draft.requestFocus();
+        draft.requestFollowCaret();
     }
 
     /**
-     * Returns the rename dialog opened by the last rename request, while it is open.
+     * The first visible paragraph of an editor and where its top lies in the viewport. Unlike an estimated pixel
+     * offset, which each area derives from its own guesses at paragraph heights, this stays exact when heights are
+     * re-estimated and places another area showing the same text exactly where this one is.
      *
-     * @return open rename dialog, or {@code null}
+     * @param paragraph first visible paragraph
+     * @param offset its top edge in the viewport, zero or negative when partly scrolled out
      */
-    protected final @Nullable RenameDialog activeRenameDialog() {
-        RenameDialog dialog = activeRenameDialog;
-        return dialog == null || dialog.isClosed() ? null : dialog;
+    private record ViewportAnchor(int paragraph, double offset) {
+        private static @Nullable ViewportAnchor capture(CodeArea area) {
+            VirtualFlow<?, ?> flow = flow(area);
+            if (flow == null || flow.visibleCells().isEmpty())
+                return null;
+
+            int first = flow.getFirstVisibleIndex();
+            return flow.getCellIfVisible(first)
+                .map(cell -> new ViewportAnchor(first, cell.getNode().getLayoutY()))
+                .orElse(null);
+        }
+
+        private void restore(CodeArea area) {
+            VirtualFlow<?, ?> flow = flow(area);
+            if (flow == null || area.getParagraphs().isEmpty())
+                return;
+
+            flow.showAtOffset(Math.min(paragraph, area.getParagraphs().size() - 1), offset);
+            area.layout();
+        }
+
+        private static @Nullable VirtualFlow<?, ?> flow(CodeArea area) {
+            for (Node child : area.getChildrenUnmodifiable()) {
+                if (child instanceof VirtualFlow<?, ?> flow)
+                    return flow;
+            }
+
+            return null;
+        }
+    }
+
+    private void reviewRename(RenameDialog.Request request, String name) {
+        if (activeRenameDialog != null)
+            return;
+
+        if (name.equals(request.oldName())) {
+            discardInlineRename();
+            return;
+        }
+
+        activeRenameDialog = new RenameDialog(request, name, resume -> {
+            activeRenameDialog = null;
+            if (resume && inlineRename != null && getText().equals(request.prepared().text())) {
+                inlineRename.requestFocus();
+            } else {
+                discardInlineRename();
+            }
+        });
+
+        activeRenameDialog.setPreviewHighlighting(WorkspaceEditPreviewView.highlighting(project));
+        activeRenameDialog.show(getScene().getWindow());
+    }
+
+    private void discardInlineRename() {
+        if (inlineRename == null)
+            return;
+
+        boolean restoreFocus = getScene() != null && (inlineRename.isFocused() || getScene().getFocusOwner() == null);
+        if (renameHost != null) {
+            renameHost.setRenamePreview(null);
+            renameHost = null;
+        }
+
+        inlineRename.dispose();
+        inlineRename = null;
+        if (restoreFocus && !codeEditorClosed) {
+            requestFocus();
+        }
     }
     // endregion
 
@@ -974,6 +1377,7 @@ public abstract class CodeEditorPane extends TextEditorPane {
             hideAutoComplete();
             hideSignatureHelp();
             var menu = new CodeActionMenu(Objects.requireNonNull(codeActions), discovery, this::requestFocus);
+            menu.setPreviewHighlighting(WorkspaceEditPreviewView.highlighting(project));
             activeCodeActionMenu = menu;
             Point2D anchor = getCaretBounds()
                 .map(bounds -> new Point2D(bounds.getMinX(), bounds.getMaxY()))
@@ -1069,11 +1473,12 @@ public abstract class CodeEditorPane extends TextEditorPane {
                 return;
 
             if (!event.isKeyboardTrigger()) {
-                int index = hit(event.getX(), event.getY()).getCharacterIndex().orElse(-1);
+                CharacterHit hit = hit(event.getX(), event.getY());
+                int insertion = hit.getInsertionIndex();
                 IndexRange selection = getSelection();
-                if (index >= 0 && (selection.getLength() == 0 || index < selection.getStart()
-                    || index >= selection.getEnd())) {
-                    moveTo(index);
+                if (selection.getLength() == 0 || insertion < selection.getStart()
+                    || insertion > selection.getEnd()) {
+                    hit.getCharacterIndex().ifPresent(this::moveTo);
                 }
             }
 
@@ -1155,12 +1560,7 @@ public abstract class CodeEditorPane extends TextEditorPane {
         });
 
         getGutter().addColumn(new GutterColumn("diagnostics", 12, this::createDiagnosticMarker));
-        getGutter().addColumn(new GutterColumn("code-actions", 14, this::createCodeActionBulb, (line, event) -> {
-            if (line == codeActionBulbLine) {
-                event.consume();
-                showCodeActions();
-            }
-        }));
+        getGutter().addColumn(new GutterColumn("code-actions", 14, this::createCodeActionBulb));
     }
 
     private @Nullable Node createCodeActionBulb(int line) {
@@ -1169,8 +1569,28 @@ public abstract class CodeEditorPane extends TextEditorPane {
 
         var icon = new MFXFontIcon(FontAwesomeSolid.LIGHTBULB, 12);
         icon.getStyleClass().add("editor-code-action-bulb");
-        Tooltip.install(icon, new Tooltip(L18n.localize("railroad.code_actions.bulb")));
-        return icon;
+        var marker = new StackPane(icon);
+        marker.setAlignment(Pos.CENTER_LEFT);
+        Tooltip.install(marker, new Tooltip(L18n.localize("railroad.code_actions.bulb")));
+
+        // RichTextFX moves the caret on mouse press, before a click handler can consume the event.
+        EventHandler<MouseEvent> keepEditorSelection = event -> {
+            if (event.getButton() == MouseButton.PRIMARY || event.isPrimaryButtonDown()) {
+                event.consume();
+            }
+        };
+
+        marker.addEventFilter(MouseEvent.MOUSE_PRESSED, keepEditorSelection);
+        marker.addEventFilter(MouseEvent.MOUSE_DRAGGED, keepEditorSelection);
+        marker.addEventFilter(MouseEvent.MOUSE_RELEASED, keepEditorSelection);
+        marker.setOnMouseClicked(event -> {
+            if (event.getButton() == MouseButton.PRIMARY && event.isStillSincePress() && line == codeActionBulbLine) {
+                event.consume();
+                showCodeActions();
+            }
+        });
+
+        return marker;
     }
 
     private @Nullable Node createDiagnosticMarker(int line) {
@@ -1294,6 +1714,14 @@ public abstract class CodeEditorPane extends TextEditorPane {
         }
 
         activeDiagnosticsContext = null;
+    }
+
+    /**
+     * Analyses the document again after something other than its text or workspace changed the result. Call on the
+     * JavaFX thread.
+     */
+    public void refreshDiagnostics() {
+        requestDiagnostics();
     }
 
     private void installDiagnostics() {
@@ -1427,7 +1855,7 @@ public abstract class CodeEditorPane extends TextEditorPane {
 
     private void showDiagnosticPopup(EditorDiagnostic<?> diagnostic, double screenX, double screenY) {
         diagnosticPopup.getContent().clear();
-        diagnosticPopup.getContent().add(new DiagnosticPane(diagnostic, filePath));
+        diagnosticPopup.getContent().add(new DiagnosticPane(diagnostic, getFilePath()));
         diagnosticPopup.show(this, screenX, screenY);
     }
 
@@ -1467,12 +1895,55 @@ public abstract class CodeEditorPane extends TextEditorPane {
         }
 
         activeCompletionContext = null;
+        completionPending = false;
+    }
+
+    /**
+     * Returns whether completion computed for a workspace still applies. Identifier characters typed at the end of the
+     * requested prefix since then are allowed, because the popup filters the result by the whole typed prefix; any
+     * other edit, or a change to another document or the configuration, makes the result stale.
+     *
+     * @param workspace workspace the request was computed for
+     * @param requestPrefixEnd end of the typed prefix when the request was made
+     * @return whether the result can be shown for the current text
+     */
+    private boolean isCurrentAfterTypedPrefix(WorkspaceSnapshot workspace, int requestPrefixEnd) {
+        if (isCurrent(workspace))
+            return true;
+
+        DocumentStore store = getDocumentStore();
+        if (codeEditorClosed || store == null
+            || !(workspace.document(documentId).orElse(null) instanceof TextDocumentSnapshot requested))
+            return false;
+
+        String before = requested.text();
+        String now = getText();
+        int typed = now.length() - before.length();
+        if (typed <= 0 || requestPrefixEnd < 0 || requestPrefixEnd > before.length()
+            || requestPrefixEnd + typed != completionPrefixEnd
+            || !now.regionMatches(0, before, 0, requestPrefixEnd)
+            || !now.regionMatches(completionPrefixEnd, before, requestPrefixEnd, before.length() - requestPrefixEnd)
+            || !now.substring(requestPrefixEnd, completionPrefixEnd).codePoints()
+                .allMatch(editorFeatures()::isIdentifierPart))
+            return false;
+
+        WorkspaceSnapshot latest = store.capture();
+        if (!(latest.document(documentId).orElse(null) instanceof TextDocumentSnapshot current)
+            || !current.text().equals(now) || !latest.configuration().equals(workspace.configuration()))
+            return false;
+
+        Map<DocumentId, DocumentSnapshot> others = new HashMap<>(latest.documents());
+        Map<DocumentId, DocumentSnapshot> requestedOthers = new HashMap<>(workspace.documents());
+        others.remove(documentId);
+        requestedOthers.remove(documentId);
+        return others.equals(requestedOthers);
     }
 
     private void installCompletion() {
         if (!supportsCompletion())
             return;
 
+        subscriptions.add(plainTextChanges().subscribe(this::trackTemplateEdit));
         subscriptions.add(plainTextChanges().subscribe(this::showAutocomplete));
 
         setOnMouseClicked(event -> hideAutoComplete());
@@ -1497,6 +1968,13 @@ public abstract class CodeEditorPane extends TextEditorPane {
 
     private void handleCompletionKey(KeyEvent event) {
         if (event.getCode() == KeyCode.ESCAPE) {
+            if (activeCompletionPopup.get() != null) {
+                hideAutoComplete();
+                event.consume();
+                return;
+            }
+
+            templateSession = null;
             hideAutoComplete();
             return;
         }
@@ -1525,23 +2003,145 @@ public abstract class CodeEditorPane extends TextEditorPane {
         event.consume();
     }
 
+    @Override
+    protected boolean handleTabBeforeIndentation(boolean backwards) {
+        TemplateSession session = templateSession;
+        if (session != null) {
+            if (session.containsInCurrent(getCaretPosition()) && session.containsInCurrent(getAnchor())) {
+                hideAutoComplete();
+                if (backwards) {
+                    session.previous();
+                } else if (!session.next()) {
+                    templateSession = null;
+                    moveTo(session.endOffset());
+                    requestFollowCaret();
+                    return true;
+                }
+
+                selectTemplateStop(session);
+                return true;
+            }
+
+            templateSession = null;
+        }
+
+        return !backwards && getSelection().getLength() == 0 && tryExpandLiveTemplate();
+    }
+
+    private void selectTemplateStop(TemplateSession session) {
+        TemplateSession.Range range = session.currentRange();
+        selectRange(range.start(), range.end());
+        requestFollowCaret();
+    }
+
+    private void trackTemplateEdit(PlainTextChange change) {
+        TemplateSession session = templateSession;
+        if (session == null || mirroringTemplateStop)
+            return;
+
+        if (!session.edit(change.getPosition(), change.getRemoved().length(), change.getInserted().length())) {
+            templateSession = null;
+            return;
+        }
+
+        if (!session.linkedRanges().isEmpty()) {
+            Platform.runLater(() -> mirrorTemplateStop(session));
+        }
+    }
+
+    private void mirrorTemplateStop(TemplateSession session) {
+        if (templateSession != session || codeEditorClosed)
+            return;
+
+        TemplateSession.Range current = session.currentRange();
+        String value = getText(current.start(), current.end());
+        int anchor = getAnchor() - current.start();
+        int caret = getCaretPosition() - current.start();
+        mirroringTemplateStop = true;
+        try {
+            List<TemplateSession.Range> linked = session.linkedRanges();
+            for (int index = 0; index < linked.size(); index++) {
+                TemplateSession.Range range = session.linkedRanges().get(index);
+                if (!getText(range.start(), range.end()).equals(value)) {
+                    replaceText(range.start(), range.end(), value);
+                    session.replaceLinked(index, value.length());
+                }
+            }
+        } finally {
+            mirroringTemplateStop = false;
+        }
+
+        int start = session.currentRange().start();
+        selectRange(start + anchor, start + caret);
+    }
+
+    private boolean tryExpandLiveTemplate() {
+        int caret = getCaretPosition();
+        if (codeEditorClosed || providerLifetime.isCancellationRequested() || completionReplacementStart < 0
+            || completionReplacementStart > caret || caret != completionPrefixEnd)
+            return false;
+
+        String typed = getText(completionReplacementStart, caret);
+        CompletionItem template = completionCandidates.stream()
+            .filter(item -> item.kind() == CompletionItem.Kind.TEMPLATE && item.insertText().equals(typed))
+            .findFirst()
+            .orElse(null);
+        if (template == null)
+            return false;
+
+        acceptCompletion(template);
+        return true;
+    }
+
+    private void handleCompletionPopupKey(KeyEvent event) {
+        if (event.isConsumed())
+            return;
+
+        boolean tab = event.getCode() == KeyCode.TAB && !event.isControlDown() && !event.isAltDown()
+            && !event.isMetaDown();
+        boolean plainTab = tab && !event.isShiftDown();
+
+        if (tab && handleTabBeforeIndentation(event.isShiftDown())) {
+            event.consume();
+            return;
+        }
+
+        if (event.getCode() == KeyCode.LEFT || event.getCode() == KeyCode.RIGHT || plainTab) {
+            KeyEvent editorEvent = event.copyFor(this, this);
+            event.consume();
+            hideAutoComplete();
+            fireEvent(editorEvent);
+            return;
+        }
+
+        handleCompletionKey(event);
+    }
+
     private void requestCompletionAtCaret() {
         if (codeEditorClosed || providerLifetime.isCancellationRequested())
             return;
 
         int caret = getCaretPosition();
+        if (caret == 0)
+            return;
+
         String text = getText();
         try {
             for (int offset = caret - 1; offset >= 0; offset--) {
-                if (completionProvider.shouldTrigger(text.substring(offset, offset + 1))) {
+                int lineStart = text.lastIndexOf('\n', offset - 1) + 1;
+                if (completionProvider.shouldTrigger(text.substring(lineStart, offset),
+                    text.substring(offset, offset + 1))) {
                     hideAutoComplete();
                     triggerCompletion(offset, caret);
                     return;
                 }
 
-                if (!Character.isJavaIdentifierPart(text.charAt(offset)))
-                    return;
+                if (!editorFeatures().isIdentifierPart(text.charAt(offset)))
+                    break;
             }
+
+            hideAutoComplete();
+            triggerCompletion(caret - 1, caret);
         } catch (CancellationException _) {
             // The session may close during the trigger check.
         } catch (RuntimeException exception) {
@@ -1576,6 +2176,7 @@ public abstract class CodeEditorPane extends TextEditorPane {
         activeCompletionContext = context;
         completionTriggerOffset = triggerAt;
         completionPrefixEnd = prefixEnd;
+        completionPending = true;
 
         int generation = completionGeneration.incrementAndGet();
         featureRequests.submit("completion", RequestPriority.COMPLETION, context,
@@ -1587,8 +2188,11 @@ public abstract class CodeEditorPane extends TextEditorPane {
                     || activeCompletionContext != context
                     || !result.belongsTo(context)
                     || context.cancellationToken().isCancellationRequested()
-                    || context.deadline().isExpired() || getCaretPosition() != completionPrefixEnd
-                    || !isCurrent(context.workspaceSnapshot()))
+                    || context.deadline().isExpired() || getCaretPosition() != completionPrefixEnd)
+                    return;
+
+                completionPending = false;
+                if (!isCurrentAfterTypedPrefix(context.workspaceSnapshot(), prefixEnd))
                     return;
 
                 CompletionResult value = result.value();
@@ -1635,7 +2239,8 @@ public abstract class CodeEditorPane extends TextEditorPane {
 
         var popup = new Popup();
         popup.setAutoHide(true);
-        popup.addEventFilter(KeyEvent.KEY_PRESSED, this::handleCompletionKey);
+        popup.setHideOnEscape(false);
+        popup.addEventFilter(KeyEvent.KEY_PRESSED, this::handleCompletionPopupKey);
         popup.setOnHidden(_ -> {
             if (activeCompletionPopup.get() == popup) {
                 hideAutoComplete();
@@ -1664,6 +2269,10 @@ public abstract class CodeEditorPane extends TextEditorPane {
             Point2D screen = localToScreen(0, 0);
             popup.show(this, screen.getX(), screen.getY());
         }
+
+        if (signaturePopup.isShowing()) {
+            positionSignaturePopup();
+        }
     }
 
     private void completeFromSelection(RRListView<CompletionItem> listView) {
@@ -1673,9 +2282,12 @@ public abstract class CodeEditorPane extends TextEditorPane {
         }
 
         CompletionItem selected = listView.getSelectionModel().getSelectedItem();
-        if (selected == null)
-            return;
+        if (selected != null) {
+            acceptCompletion(selected);
+        }
+    }
 
+    private void acceptCompletion(CompletionItem selected) {
         int caret = getCaretPosition();
         if (completionReplacementStart < 0 || completionReplacementStart > caret || caret != completionPrefixEnd
             || getSelection().getLength() != 0) {
@@ -1685,7 +2297,11 @@ public abstract class CodeEditorPane extends TextEditorPane {
 
         int start = completionReplacementStart;
         hideAutoComplete();
-        if (selected.kind() == CompletionItem.Kind.METHOD) {
+        if (selected.template() != null) {
+            int templateStart = selected.template().replacementStart();
+            insertTemplateCompletion(selected.template(), templateStart < 0 ? start : Math.min(templateStart, start),
+                caret);
+        } else if (selected.kind() == CompletionItem.Kind.METHOD) {
             insertMethodCompletion(selected, start, caret);
         } else {
             replaceText(start, caret, selected.insertText());
@@ -1699,7 +2315,8 @@ public abstract class CodeEditorPane extends TextEditorPane {
         String line = getParagraph(getCurrentParagraph()).getText();
         int column = getCaretColumn();
         int nameEnd = column;
-        while (nameEnd < line.length() && Character.isJavaIdentifierPart(line.codePointAt(nameEnd))) {
+        EditorFeatures features = editorFeatures();
+        while (nameEnd < line.length() && features.isIdentifierPart(line.codePointAt(nameEnd))) {
             nameEnd += Character.charCount(line.codePointAt(nameEnd));
         }
 
@@ -1718,6 +2335,80 @@ public abstract class CodeEditorPane extends TextEditorPane {
         }
     }
 
+    private void insertTemplateCompletion(CompletionItem.Template template, int start, int caret) {
+        templateSession = null;
+        String line = getParagraph(getCurrentParagraph()).getText();
+        int column = getCaretColumn();
+        int wordEnd = column;
+        EditorFeatures features = editorFeatures();
+        while (wordEnd < line.length() && features.isIdentifierPart(line.codePointAt(wordEnd))) {
+            wordEnd += Character.charCount(line.codePointAt(wordEnd));
+        }
+
+        Position startPosition = offsetToPosition(start, Bias.Forward);
+        String startLine = getParagraph(startPosition.getMajor()).getText();
+        String lineIndent = startLine.substring(0,
+            Math.min(skipHorizontalWhitespace(startLine, 0), startPosition.getMinor()));
+        String unit = indentationUnit();
+        String text = expandTemplate(template.text(), lineIndent, unit);
+        int caretOffset = expandTemplate(template.text().substring(0, template.caretOffset()), lineIndent, unit)
+            .length();
+        List<CompletionItem.Insertion> insertions = template.insertions().stream()
+            .filter(insertion -> insertion.offset() < start)
+            .toList();
+
+        // Edits run from the end of the document backwards so every offset still refers to the requested text.
+        MultiChangeBuilder<Collection<String>, String, Collection<String>> changes = createMultiChange(
+            insertions.size() + 1);
+        changes.replaceText(start, caret + (wordEnd - column), text);
+        int shift = 0;
+        for (int index = insertions.size() - 1; index >= 0; index--) {
+            CompletionItem.Insertion insertion = insertions.get(index);
+            changes.insertText(insertion.offset(), insertion.text());
+            shift += insertion.text().length();
+        }
+
+        getUndoManager().preventMerge();
+        try {
+            changes.commit();
+        } finally {
+            getUndoManager().preventMerge();
+        }
+
+        int base = start + shift;
+        if (template.stops().isEmpty()) {
+            moveTo(base + caretOffset);
+            return;
+        }
+
+        List<List<TemplateSession.Range>> stops = template.stops().stream()
+            .map(stop -> stop.offsets().stream()
+                .map(offset -> new TemplateSession.Range(
+                    base + expandTemplate(template.text().substring(0, offset), lineIndent, unit).length(),
+                    base + expandTemplate(template.text().substring(0, offset + stop.length()), lineIndent, unit)
+                        .length()))
+                .toList())
+            .toList();
+        templateSession = new TemplateSession(stops, base + caretOffset);
+        selectTemplateStop(templateSession);
+    }
+
+    private static String expandTemplate(String template, String lineIndent, String indentationUnit) {
+        String[] lines = template.split("\n", -1);
+        var builder = new StringBuilder(lines[0]);
+        for (int index = 1; index < lines.length; index++) {
+            String line = lines[index];
+            int depth = 0;
+            while (depth < line.length() && line.charAt(depth) == '\t') {
+                depth++;
+            }
+
+            builder.append('\n').append(lineIndent).append(indentationUnit.repeat(depth)).append(line.substring(depth));
+        }
+
+        return builder.toString();
+    }
+
     private static int skipHorizontalWhitespace(String text, int offset) {
         while (offset < text.length() && (text.charAt(offset) == ' ' || text.charAt(offset) == '\t')) {
             offset++;
@@ -1728,9 +2419,7 @@ public abstract class CodeEditorPane extends TextEditorPane {
 
     private void filterAutoComplete() {
         String prefix = getText(completionReplacementStart, completionPrefixEnd);
-        List<CompletionItem> filtered = completionCandidates.stream()
-            .filter(item -> item.insertText().startsWith(prefix))
-            .toList();
+        List<CompletionItem> filtered = prefix.isEmpty() ? completionCandidates : rankCompletion(prefix);
 
         RRListView<CompletionItem> listView = activeCompletionList.get();
         if (filtered.isEmpty()) {
@@ -1741,6 +2430,38 @@ public abstract class CodeEditorPane extends TextEditorPane {
             listView.getItems().setAll(filtered);
             listView.getSelectionModel().selectFirst();
         }
+    }
+
+    private List<CompletionItem> rankCompletion(String pattern) {
+        boolean caseSensitive = Settings.AUTOCOMPLETE_CASE_SENSITIVE.getOrDefaultValue();
+        List<RankedCompletion> matches = new ArrayList<>();
+        for (CompletionItem item : completionCandidates) {
+            String name = item.insertText();
+            NameMatcher.Match match = NameMatcher.match(pattern, name, caseSensitive);
+            if (match != null) {
+                boolean prefix = name.regionMatches(!caseSensitive, 0, pattern, 0, pattern.length());
+                boolean exact = prefix && name.length() == pattern.length();
+                boolean keyword = prefix && item.kind() == CompletionItem.Kind.KEYWORD;
+                matches.add(new RankedCompletion(item, prefix, exact, keyword, match.score()));
+            }
+        }
+
+        // Keywords are only offered where the grammar allows them, so they outrank other names that start alike.
+
+        matches.sort(Comparator.comparing(RankedCompletion::prefix)
+            .thenComparing(RankedCompletion::exact)
+            .thenComparing(RankedCompletion::keyword)
+            .thenComparingInt(RankedCompletion::score).reversed());
+        return matches.stream().map(RankedCompletion::item).toList();
+    }
+
+    private record RankedCompletion(
+        CompletionItem item,
+        boolean prefix,
+        boolean exact,
+        boolean keyword,
+        int score
+    ) {
     }
 
     private void hideAutoComplete() {
@@ -1757,6 +2478,9 @@ public abstract class CodeEditorPane extends TextEditorPane {
         Popup popup = activeCompletionPopup.getAndSet(null);
         if (popup != null) {
             popup.hide();
+            if (signaturePopup.isShowing()) {
+                positionSignaturePopup();
+            }
         }
 
         activeCompletionList.set(null);
@@ -1770,6 +2494,11 @@ public abstract class CodeEditorPane extends TextEditorPane {
         }
     }
 
+    private String linePrefix(int offset) {
+        Position position = offsetToPosition(offset, Bias.Forward);
+        return getParagraph(position.getMajor()).getText().substring(0, position.getMinor());
+    }
+
     private void showAutocomplete(PlainTextChange change) {
         if (codeEditorClosed || providerLifetime.isCancellationRequested())
             return;
@@ -1777,18 +2506,30 @@ public abstract class CodeEditorPane extends TextEditorPane {
         String inserted = change.getInserted();
         try {
             int end = change.getPosition() + inserted.length();
-            if (!inserted.isEmpty() && completionProvider.shouldTrigger(inserted)) {
-                hideAutoComplete();
-                triggerCompletion(end - 1);
-            } else if (completionTriggerOffset >= 0 && change.getPosition() > completionTriggerOffset
+            boolean extendsPrefix = completionTriggerOffset >= 0 && change.getPosition() > completionTriggerOffset
                 && change.getPosition() >= completionReplacementStart
                 && change.getRemovalEnd() == completionPrefixEnd
-                && inserted.codePoints().allMatch(Character::isJavaIdentifierPart)) {
-                completionPrefixEnd = end;
-                if (completionCandidates.isEmpty()) {
-                    triggerCompletion(completionTriggerOffset, end);
-                } else {
+                && inserted.codePoints().allMatch(editorFeatures()::isIdentifierPart);
+            if ("()".equals(inserted) && completionProvider.shouldTrigger(linePrefix(change.getPosition()), "(")) {
+                hideAutoComplete();
+                triggerCompletion(change.getPosition());
+            } else if (!inserted.isEmpty()
+                && completionProvider.shouldTrigger(linePrefix(change.getPosition()), inserted)) {
+                if (extendsPrefix && !completionCandidates.isEmpty()) {
+                    // Keep the shown names, such as locals and keywords, while a fuller request runs.
+                    completionPrefixEnd = end;
                     filterAutoComplete();
+                    triggerCompletion(end - 1, end);
+                } else {
+                    hideAutoComplete();
+                    triggerCompletion(end - 1);
+                }
+            } else if (extendsPrefix) {
+                completionPrefixEnd = end;
+                if (!completionCandidates.isEmpty()) {
+                    filterAutoComplete();
+                } else if (!completionPending) {
+                    triggerCompletion(completionTriggerOffset, end);
                 }
             } else {
                 hideAutoComplete();
@@ -1828,6 +2569,12 @@ public abstract class CodeEditorPane extends TextEditorPane {
             }
         });
 
+        subscriptions.add(plainTextChanges().subscribe(change -> {
+            if (change.getRemoved().isEmpty() && change.getInserted().startsWith("(")) {
+                signatureCallOpened = true;
+            }
+        }));
+
         subscriptions.add(plainTextChanges()
             .successionEnds(Duration.ofMillis(120))
             .subscribe(change -> {
@@ -1835,11 +2582,17 @@ public abstract class CodeEditorPane extends TextEditorPane {
                     return;
 
                 signatureEditPending = false;
+                if (signatureCallOpened) {
+                    // Typing an opening parenthesis asks for the call's parameters, like Ctrl+P.
+                    manualSignatureHelp = true;
+                    signatureCallOpened = false;
+                }
+
                 requestSignatureHelp(true);
             }));
 
         addEventFilter(KeyEvent.KEY_PRESSED, event -> {
-            if (event.getCode() == KeyCode.ESCAPE) {
+            if (event.getCode() == KeyCode.ESCAPE && !event.isConsumed()) {
                 hideSignatureHelp();
             }
         });
@@ -2024,6 +2777,12 @@ public abstract class CodeEditorPane extends TextEditorPane {
         double aboveY = top - 6;
         double belowY = bottom + 6;
         boolean above = Settings.PARAMETER_POPUP_POSITION.getOrDefaultValue() == ParameterPopupPosition.ABOVE;
+        Popup completion = activeCompletionPopup.get();
+        boolean besideCompletion = completion != null && completion.isShowing();
+        if (besideCompletion) {
+            above = completion.getAnchorLocation() != PopupWindow.AnchorLocation.WINDOW_BOTTOM_LEFT;
+        }
+
         setSignaturePopupAnchor(above);
         double y = above ? aboveY : belowY;
         if (!signaturePopup.isShowing()) {
@@ -2037,7 +2796,7 @@ public abstract class CodeEditorPane extends TextEditorPane {
         double roomBelow = available.getMaxY() - belowY;
         double preferredRoom = above ? roomAbove : roomBelow;
         double otherRoom = above ? roomBelow : roomAbove;
-        if (signaturePopup.getHeight() > preferredRoom && otherRoom > preferredRoom) {
+        if (!besideCompletion && signaturePopup.getHeight() > preferredRoom && otherRoom > preferredRoom) {
             setSignaturePopupAnchor(!above);
             signaturePopup.setAnchorY(above ? belowY : aboveY);
         }
@@ -2064,13 +2823,26 @@ public abstract class CodeEditorPane extends TextEditorPane {
         invalidateSignatureRequest();
         manualSignatureHelp = false;
         signatureEditPending = false;
+        signatureCallOpened = false;
         activeSignatureHelp.set(List.of());
     }
 
-    protected abstract boolean shouldRequestSignatureHelp(String text, int caret, boolean textChanged);
+    /**
+     * Decides whether the caret position warrants a signature help request, using the configured editor features.
+     *
+     * @param text current editor text
+     * @param caret caret offset in {@code text}
+     * @param textChanged whether the request follows an edit rather than a caret move
+     * @return whether signature help should be requested
+     */
+    protected boolean shouldRequestSignatureHelp(String text, int caret, boolean textChanged) {
+        return editorFeatures().shouldRequestSignatureHelp(text, caret, textChanged,
+            !activeSignatureHelp.get().isEmpty());
+    }
     // endregion
 
     // region Bracket Highlighting
+
     private void installBracketHighlighting() {
         caretPositionProperty().addListener(
             (obs, oldPos, newPos) -> updateBracketHighlight(newPos));
@@ -2205,8 +2977,18 @@ public abstract class CodeEditorPane extends TextEditorPane {
         if (styleSpansEqual(lastAppliedStyles, styledSpans))
             return;
 
+        ViewportAnchor viewport = null;
+        if (getScene() != null && getWidth() > 0 && getHeight() > 0) {
+            layout();
+            viewport = ViewportAnchor.capture(this);
+        }
+
         setStyleSpans(0, styledSpans);
         lastAppliedStyles = styledSpans;
+        if (viewport != null) {
+            viewport.restore(this);
+        }
+
         onEditorStylesApplied();
     }
 

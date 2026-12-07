@@ -6,7 +6,9 @@ import dev.railroadide.railroad.Services;
 import dev.railroadide.railroad.ide.WorkspaceModes;
 import dev.railroadide.railroad.ide.language.LanguageSupports;
 import dev.railroadide.railroad.ide.sst.document.api.*;
+import dev.railroadide.railroad.ide.ui.editor.EditorFileBacking;
 import dev.railroadide.railroad.ide.ui.MarkdownPreviewPane;
+import dev.railroadide.railroad.ide.ui.SnbtEditorPane;
 import dev.railroadide.railroad.ide.ui.editor.EditorTab;
 import dev.railroadide.railroad.ide.ui.editor.EditorTabManager;
 import dev.railroadide.railroad.plugin.defaults.FileSystemDocument;
@@ -118,6 +120,22 @@ public class TextEditorAccessConformanceTest {
     @Test
     public void commonConsumerEditsPlainText() throws Exception {
         assertCommonConsumer("example.txt", null);
+    }
+
+    @Test
+    public void commonConsumerEditsSnbt() throws Exception {
+        assertCommonConsumer("source.snbt", null);
+    }
+
+    @Test
+    public void commonConsumerRevealsAndEditsSnbtOpenedAsATree() throws Exception {
+        onFxThread(() -> {
+            project.getDataStore().writeJson("snbt.json",
+                new SnbtEditorPane.SnbtLayout(SnbtEditorPane.LayoutType.TREE));
+            return null;
+        });
+
+        assertCommonConsumer("tree.snbt", null);
     }
 
     @Test
@@ -352,7 +370,7 @@ public class TextEditorAccessConformanceTest {
     @Test
     public void selectionObservationPreservesDirectionAndStopsAfterDisposal() throws Exception {
         TextEditorPane editor = createStandalone("a\uD83D\uDE80\nb");
-        List<TextSelection> selections = new ArrayList<TextSelection>();
+        List<TextSelection> selections = new ArrayList<>();
         EditorSubscription subscription = onFxThread(() -> editor.textEditorAccess().observeSelection(selections::add));
         onFxThread(() -> {
             assertEquals(List.of(new TextSelection(0, 0)), selections);
@@ -416,7 +434,7 @@ public class TextEditorAccessConformanceTest {
     @Test
     public void observesOnlySettledCurrentSnapshotsAndDisposesQueuedCallbacks() throws Exception {
         TextEditorPane editor = createStandalone("original");
-        List<TextDocumentSnapshot> received = new ArrayList<TextDocumentSnapshot>();
+        List<TextDocumentSnapshot> received = new ArrayList<>();
         var subscription = new AtomicReference<EditorSubscription>();
         onFxThread(() -> {
             subscription.set(editor.textEditorAccess().observe(snapshot -> {
@@ -465,7 +483,7 @@ public class TextEditorAccessConformanceTest {
     public void observesExternalReloadAfterItsRevisionSettles() throws Exception {
         TextEditorPane editor = createStandalone("original");
         TextDocumentSnapshot original = onFxThread(() -> editor.textEditorAccess().snapshot());
-        List<TextDocumentSnapshot> received = new ArrayList<TextDocumentSnapshot>();
+        List<TextDocumentSnapshot> received = new ArrayList<>();
         EditorSubscription subscription = onFxThread(() -> editor.textEditorAccess().observe(received::add));
         try {
             onFxThread(() -> {
@@ -531,7 +549,7 @@ public class TextEditorAccessConformanceTest {
             access = editor.textEditorAccess();
         }
 
-        List<TextDocumentSnapshot> received = new ArrayList<TextDocumentSnapshot>();
+        List<TextDocumentSnapshot> received = new ArrayList<>();
         EditorSubscription subscription = onFxThread(() -> access.observe(received::add));
         try {
             TextDocumentSnapshot draft = onFxThread(() -> {
@@ -539,9 +557,9 @@ public class TextEditorAccessConformanceTest {
                 TextDocumentSnapshot snapshot = access.snapshot();
                 Files.writeString(editor.getFilePath(), disk);
                 invokeExternalChange(editor);
-                Method process = TextEditorPane.class.getDeclaredMethod("processExternalChange", Path.class);
+                Method process = EditorFileBacking.class.getDeclaredMethod("processExternalChange", Path.class);
                 process.setAccessible(true);
-                process.invoke(editor, editor.getFilePath());
+                process.invoke(editor.fileBacking(), editor.getFilePath());
                 assertTrue(editor.hasPendingExternalChange());
                 assertTrue(store().state(snapshot.id()).orElseThrow().isStale());
                 received.clear();
@@ -579,7 +597,7 @@ public class TextEditorAccessConformanceTest {
                 assertTrue(editor.saveNow(), "The raw CRLF disk baseline must still match at save");
                 assertFalse(editor.hasPendingExternalChange());
                 assertFalse(editor.dirty());
-                assertEquals("changed\nsecond", Files.readString(editor.getFilePath()));
+                assertEquals("changed\r\nsecond", Files.readString(editor.getFilePath()));
                 return null;
             });
         } finally {
@@ -717,9 +735,7 @@ public class TextEditorAccessConformanceTest {
                         }
                     }));
 
-                Method schedule = TextEditorPane.class.getDeclaredMethod("scheduleSave", TextDocumentSnapshot.class);
-                schedule.setAccessible(true);
-                schedule.invoke(editor, snapshot);
+                editor.fileBacking().requestAutosave(snapshot);
                 return snapshot;
             });
 
@@ -753,9 +769,7 @@ public class TextEditorAccessConformanceTest {
     public void rechecksClosureAfterWaitingForTheOwnershipLock() throws Exception {
         TextEditorPane editor = createStandalone("original");
         TextDocumentSnapshot expected = onFxThread(() -> editor.textEditorAccess().snapshot());
-        Field field = TextEditorPane.class.getDeclaredField("saveLock");
-        field.setAccessible(true);
-        Object saveLock = field.get(editor);
+        Object saveLock = editor.fileBacking().lock();
         var lockHeld = new CountDownLatch(1);
         var closeNow = new CountDownLatch(1);
         var applyStarted = new CountDownLatch(1);
@@ -843,9 +857,9 @@ public class TextEditorAccessConformanceTest {
     }
 
     private static void invokeExternalChange(TextEditorPane editor) throws ReflectiveOperationException {
-        Method method = TextEditorPane.class.getDeclaredMethod("handleExternalChange", Path.class);
+        Method method = EditorFileBacking.class.getDeclaredMethod("handleExternalChange", Path.class);
         method.setAccessible(true);
-        method.invoke(editor, editor.getFilePath());
+        method.invoke(editor.fileBacking(), editor.getFilePath());
     }
 
     private static void disableDebouncedAutosave(TextEditorPane editor) throws ReflectiveOperationException {
