@@ -282,7 +282,8 @@ public class SnbtEditorPaneTest {
     }
 
     private ToggleButton button(LayoutType type) {
-        return (ToggleButton) ((Pane) pane.getTop()).getChildren().get(type.ordinal());
+        return (ToggleButton) ((Pane) ((Pane) pane.getTop()).getChildren().getFirst()).getChildren()
+            .get(type.ordinal());
     }
 
     private TreeItem<NbtViewerPane.NbtNode> root() {

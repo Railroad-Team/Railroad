@@ -2,22 +2,7 @@
     -fx-background-color: -color-bg-default;
 }
 
-.snbt-editor .snbt-editor-toolbar {
-    -fx-alignment: center-right;
-    -fx-spacing: 0.25em;
-    -fx-padding: 0.25em 0.5em;
-    -fx-border-color: transparent transparent -color-border-subtle transparent;
-}
-
 .snbt-editor .snbt-editor-split {
     -fx-background-insets: 0;
     -fx-padding: 0;
-}
-
-.snbt-editor .snbt-editor-toolbar .rr-toggle-button:selected {
-    -fx-background-color: -color-accent-subtle;
-}
-
-.snbt-editor .snbt-editor-toolbar .rr-toggle-button:selected .ikonli-font-icon {
-    -fx-icon-color: -color-accent-fg;
 }

@@ -1284,9 +1284,31 @@ railroad.open_project.new_window.failed=Railroad could not start a new window: %
 # Markdown
 # =============================================================================
 railroad.markdown.image_dialog.heading=Insert Image
-railroad.markdown.image_dialog.image_alt_text=Alt Text
-railroad.markdown.image_dialog.image_uri_prompt=Image URI
+railroad.markdown.image_dialog.image_alt_text=Alt text
+railroad.markdown.image_dialog.image_uri_prompt=Image URL or path
 railroad.markdown.image_dialog.insert=Insert
+railroad.markdown.layout.code=Text
+railroad.markdown.layout.split=Text and Preview
+railroad.markdown.layout.preview=Preview
+railroad.markdown.toolbar.heading=Heading
+railroad.markdown.toolbar.heading_1=Heading 1
+railroad.markdown.toolbar.heading_2=Heading 2
+railroad.markdown.toolbar.heading_3=Heading 3
+railroad.markdown.toolbar.heading_4=Heading 4
+railroad.markdown.toolbar.heading_5=Heading 5
+railroad.markdown.toolbar.heading_6=Heading 6
+railroad.markdown.toolbar.bold=Bold
+railroad.markdown.toolbar.italic=Italic
+railroad.markdown.toolbar.strikethrough=Strikethrough
+railroad.markdown.toolbar.unordered_list=Bulleted List
+railroad.markdown.toolbar.ordered_list=Numbered List
+railroad.markdown.toolbar.task_list=Task List
+railroad.markdown.toolbar.quote=Quote
+railroad.markdown.toolbar.code=Inline Code
+railroad.markdown.toolbar.code_block=Code Block
+railroad.markdown.toolbar.horizontal_rule=Horizontal Rule
+railroad.markdown.toolbar.link=Link
+railroad.markdown.toolbar.image=Image
 
 # External editor changes
 editor.external_change.title=File Changed on Disk

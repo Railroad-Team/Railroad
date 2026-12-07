@@ -61,11 +61,11 @@ public class SnbtEditorPane extends BorderPane {
         viewer.setCenter(null);
 
         var group = new ToggleGroup();
-        var toolbar = new HBox(
+        var toolbar = new HBox(new HBox(
             createLayoutButton(LayoutType.TEXT, FontAwesomeSolid.CODE, "railroad.snbt.editor.layout.text", group),
             createLayoutButton(LayoutType.SPLIT, FontAwesomeSolid.COLUMNS, "railroad.snbt.editor.layout.split", group),
-            createLayoutButton(LayoutType.TREE, FontAwesomeSolid.SITEMAP, "railroad.snbt.editor.layout.tree", group));
-        toolbar.getStyleClass().add("snbt-editor-toolbar");
+            createLayoutButton(LayoutType.TREE, FontAwesomeSolid.SITEMAP, "railroad.snbt.editor.layout.tree", group)));
+        toolbar.getStyleClass().add("editor-toolbar");
         setTop(toolbar);
 
         splitPane.getStyleClass().add("snbt-editor-split");
