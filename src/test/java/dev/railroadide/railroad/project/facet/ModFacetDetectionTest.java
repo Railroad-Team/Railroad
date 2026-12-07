@@ -303,6 +303,7 @@ public class ModFacetDetectionTest {
     }
 
     private String versionOf(String file) throws Exception {
+        write(file, "{}");
         return ModModule.minecraftVersion(project, directory.resolve(file)).orElseThrow();
     }
 

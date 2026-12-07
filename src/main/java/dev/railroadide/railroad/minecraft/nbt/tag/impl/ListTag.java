@@ -20,6 +20,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Collectors;
 
 /**
  * An ordered list of unnamed tags sharing a single element type.
@@ -57,6 +59,39 @@ public record ListTag(byte tagId, List<NbtTag> entries) implements NbtContainer 
         } finally {
             reader.exitNested();
         }
+    }
+
+    /**
+     * Creates a list of tags that have different types. Minecraft 1.21.5 and newer store these as a list of compounds,
+     * wrapping each other element in a compound under an empty name.
+     *
+     * @param entries list elements
+     * @return list of compounds holding the elements
+     */
+    public static ListTag mixed(List<NbtTag> entries) {
+        return new ListTag(NbtTagType.COMPOUND.getId(), entries.stream()
+            .map(entry -> entry instanceof CompoundTag compound && wrapped(compound) == null
+                ? compound
+                : new CompoundTag(Map.of("", entry)))
+            .collect(Collectors.toList()));
+    }
+
+    private static @Nullable NbtTag wrapped(NbtTag entry) {
+        return entry instanceof CompoundTag(Map<String, NbtTag> children) && children.size() == 1
+            ? children.get("")
+            : null;
+    }
+
+    /**
+     * Returns the elements of a list made by {@link #mixed(List)}, or the stored elements of any other list.
+     */
+    private List<NbtTag> unwrappedEntries() {
+        if (tagId != NbtTagType.COMPOUND.getId())
+            return entries;
+
+        List<NbtTag> unwrapped = entries.stream().map(entry -> Objects.requireNonNullElse(wrapped(entry), entry))
+            .toList();
+        return unwrapped.stream().map(NbtTag::getClass).distinct().count() > 1 ? unwrapped : entries;
     }
 
     @Override
@@ -100,6 +135,7 @@ public record ListTag(byte tagId, List<NbtTag> entries) implements NbtContainer 
 
     @Override
     public void writeSnbt(StringBuilder builder, int indentLevel, boolean prettyPrint) {
+        List<NbtTag> elements = unwrappedEntries();
         builder.append("[");
         if (prettyPrint && !entries.isEmpty()) {
             builder.append("\n");
@@ -117,7 +153,7 @@ public record ListTag(byte tagId, List<NbtTag> entries) implements NbtContainer 
                 builder.repeat(" ", indentLevel + 2);
             }
 
-            entries.get(index).writeSnbt(builder, indentLevel + 2, prettyPrint);
+            elements.get(index).writeSnbt(builder, indentLevel + 2, prettyPrint);
         }
 
         if (prettyPrint && !entries.isEmpty()) {

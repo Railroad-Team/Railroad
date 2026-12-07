@@ -14,14 +14,17 @@ import dev.railroadide.railroad.ide.syntaxhighlighting.SnbtSyntaxHighlighting;
 import dev.railroadide.railroad.ide.ui.SnbtEditorPane;
 import dev.railroadide.railroad.ide.ui.codeeditor.CodeEditorConfig;
 import dev.railroadide.railroad.ide.ui.codeeditor.CodeEditorPane;
+import dev.railroadide.railroad.minecraft.nbt.snbt.SnbtTargetVersion;
 import dev.railroadide.railroad.plugin.spi.dto.Project;
 import javafx.beans.property.SimpleObjectProperty;
 
 import java.nio.file.Path;
+import java.util.Optional;
 import java.util.Set;
 
 /**
- * Provides SNBT text editing with syntax highlighting, parse-error diagnostics and an optional tree view.
+ * Provides SNBT text editing with syntax highlighting, diagnostics for the targeted Minecraft version and an optional
+ * tree view.
  */
 public final class SnbtLanguageSupport extends BaseLanguageSupport {
     /**
@@ -38,9 +41,11 @@ public final class SnbtLanguageSupport extends BaseLanguageSupport {
 
     @Override
     public LanguageSession openSession(LanguageSessionContext context) {
+        Project project = context.services().find(LanguageCapabilities.PROJECT).orElse(null);
         return new LanguageSession(CapabilityRegistry.builder()
             .add(LanguageCapabilities.HIGHLIGHTING, SnbtSyntaxHighlighting::computeHighlighting)
-            .add(SstCapabilities.DIAGNOSTICS, new SnbtDiagnosticsProvider())
+            .add(SstCapabilities.DIAGNOSTICS, new SnbtDiagnosticsProvider(
+                file -> project == null ? Optional.empty() : SnbtTargetVersion.find(project, file)))
             .build());
     }
 
@@ -51,7 +56,6 @@ public final class SnbtLanguageSupport extends BaseLanguageSupport {
         var pane = new SnbtEditorPane(project, editor);
         return new EditorOpenView(pane, new SimpleObjectProperty<>(editor), editor.textEditorAccess(), languageId(),
             _ -> {
-            }, _ -> {
-            }, pane::close);
+            }, pane::rebind, pane::close);
     }
 }

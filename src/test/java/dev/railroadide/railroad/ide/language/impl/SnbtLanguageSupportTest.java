@@ -3,7 +3,9 @@ package dev.railroadide.railroad.ide.language.impl;
 import dev.railroadide.railroad.ide.language.LanguageCapabilities;
 import dev.railroadide.railroad.ide.language.LanguageSupportRegistry;
 import dev.railroadide.railroad.ide.language.LanguageSupports;
+import dev.railroadide.railroad.ide.sst.provider.api.CapabilityRegistry;
 import dev.railroadide.railroad.ide.sst.provider.api.LanguageSession;
+import dev.railroadide.railroad.ide.sst.provider.api.LanguageSessionContext;
 import dev.railroadide.railroad.ide.sst.provider.api.SstCapabilities;
 import org.junit.jupiter.api.Test;
 
@@ -22,7 +24,8 @@ public class SnbtLanguageSupportTest {
 
     @Test
     public void providesHighlightingAndDiagnostics() {
-        LanguageSession session = new SnbtLanguageSupport().openSession(null);
+        LanguageSession session = new SnbtLanguageSupport().openSession(
+            new LanguageSessionContext(Path.of("."), "", CapabilityRegistry.empty()));
         assertTrue(session.capability(LanguageCapabilities.HIGHLIGHTING).isPresent());
         assertTrue(session.capability(SstCapabilities.DIAGNOSTICS).isPresent());
     }

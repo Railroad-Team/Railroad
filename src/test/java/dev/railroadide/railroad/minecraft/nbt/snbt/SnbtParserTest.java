@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -118,7 +119,8 @@ public class SnbtParserTest {
 
     @Test
     public void readsNonNumericBareWordsAsStrings() {
-        for (String word : List.of("abc", "minecraft_stone", "01", "1e5", "1.5.5", "truex", "1bb", "-", "a.b+c-d")) {
+        for (String word : List.of("abc", "minecraft_stone", "01", "1_", "0xG", "1.5.5", "truex", "1bb", "-",
+            "a.b+c-d")) {
             assertEquals(new StringTag(word), SnbtParser.parse(word), word);
         }
     }
@@ -158,7 +160,7 @@ public class SnbtParserTest {
 
     @Test
     public void rejectsInvalidEscapeSequences() {
-        for (String snbt : List.of("\"\\q\"", "\"\\x41\"", "\"\\0\"", "\"\\uZZZZ\"")) {
+        for (String snbt : List.of("\"\\q\"", "\"\\xZ1\"", "\"\\0\"", "\"\\uZZZZ\"")) {
             assertParseError(snbt);
         }
     }
@@ -242,11 +244,151 @@ public class SnbtParserTest {
     }
 
     @Test
-    public void rejectsListsOfMixedTypes() {
-        for (String snbt : List.of("[1, 1b]", "[1, \"a\"]", "[1, 1L]", "[1.5f, 1.5]", "[{}, []]", "[[B;], [I;]]",
-            "[true, 1]")) {
+    public void storesMixedListsAsMinecraftDoes() {
+        ListTag list = assertInstanceOf(ListTag.class, SnbtParser.parse("[1, \"a\", {b: 2}, {\"\": 3}]"));
+        assertEquals(NbtTagType.COMPOUND.getId(), list.tagId());
+        assertEquals(List.of(
+            new CompoundTag(Map.of("", new IntTag(1))),
+            new CompoundTag(Map.of("", new StringTag("a"))),
+            new CompoundTag(Map.of("b", new IntTag(2))),
+            new CompoundTag(Map.of("", new CompoundTag(Map.of("", new IntTag(3)))))), list.entries());
+
+        var written = new StringBuilder();
+        list.writeSnbt(written, 0, false);
+        assertEquals(list, SnbtParser.parse(written.toString()));
+        assertFalse(written.toString().startsWith("[{"), written.toString());
+    }
+
+    @Test
+    public void keepsWrittenCompoundsWithAnEmptyNameInListsOfOneType() {
+        NbtTag list = SnbtParser.parse("[{\"\": 1}, {\"\": 2}]");
+        var written = new StringBuilder();
+        list.writeSnbt(written, 0, false);
+        assertEquals(list, SnbtParser.parse(written.toString()));
+    }
+
+    @Test
+    public void allowsOneTrailingComma() {
+        assertEquals(SnbtParser.parse("{a: 1}"), SnbtParser.parse("{a: 1,}"));
+        assertEquals(SnbtParser.parse("[1, 2]"), SnbtParser.parse("[1, 2 , ]"));
+        assertArrayEquals(new byte[]{1},
+            assertInstanceOf(ByteArrayTag.class, SnbtParser.parse("[B; 1b,]")).value());
+        assertSyntax("{a: [1,], b: [B; 1b,],}");
+    }
+
+    @Test
+    public void parsesHexadecimalAndBinaryNumbers() {
+        assertEquals(new IntTag(255), SnbtParser.parse("0xFF"));
+        assertEquals(new IntTag(-1), SnbtParser.parse("0xffffffff"));
+        assertEquals(new IntTag(0xB), SnbtParser.parse("0Xb"));
+        assertEquals(new ByteTag((byte) -1), SnbtParser.parse("0xFFub"));
+        assertEquals(new ByteTag((byte) -16), SnbtParser.parse("-0x10sb"));
+        assertEquals(new LongTag(-1), SnbtParser.parse("0xFFFFFFFFFFFFFFFFL"));
+        assertEquals(new IntTag(5), SnbtParser.parse("0b101"));
+        assertEquals(new ByteTag((byte) 5), SnbtParser.parse("0b101b"));
+        assertEquals(new ByteTag((byte) 0), SnbtParser.parse("0b"));
+        for (String snbt : List.of("0xFFsb", "-0x1", "0x100ub", "0x100000000", "-0b1")) {
             assertParseError(snbt);
         }
+    }
+
+    @Test
+    public void parsesNumbersWithSeparatorsAndSuffixes() {
+        assertEquals(new IntTag(1_000_000), SnbtParser.parse("1_000__000"));
+        assertEquals(new DoubleTag(1000.25), SnbtParser.parse("1_000.2_5"));
+        assertEquals(new IntTag(7), SnbtParser.parse("7i"));
+        assertEquals(new ByteTag((byte) 240), SnbtParser.parse("240ub"));
+        assertEquals(new ByteTag((byte) -16), SnbtParser.parse("-16SB"));
+        assertEquals(new ShortTag((short) 65535), SnbtParser.parse("65535us"));
+        assertEquals(new ShortTag((short) 1), SnbtParser.parse("1ss"));
+        assertEquals(new IntTag(-1), SnbtParser.parse("4294967295ui"));
+        assertEquals(new DoubleTag(100_000), SnbtParser.parse("1e5"));
+        for (String snbt : List.of("256ub", "-1ub", "65536us", "1e309")) {
+            assertParseError(snbt);
+        }
+    }
+
+    @Test
+    public void parsesEveryEscapeForm() {
+        assertEquals(new StringTag("A é 😀 ☃"),
+            SnbtParser.parse("\"\\x41\\s\\u00e9\\s\\U0001F600\\s\\N{Snowman}\""));
+        for (String snbt : List.of("\"\\x4\"", "\"\\U00110000\"", "\"\\UFFFFFFFF\"", "\"\\N{nothing like this}\"",
+            "\"\\NSnowman\"", "\"\\N{Snowman\"", "\"\\N", "\"\\N{}\"")) {
+            assertParseError(snbt);
+        }
+    }
+
+    @Test
+    public void convertsArrayElements() {
+        assertArrayEquals(new byte[]{1, -1},
+            assertInstanceOf(ByteArrayTag.class, SnbtParser.parse("[B; 1, 0xFF]")).value());
+        assertArrayEquals(new int[]{1, 2, 3},
+            assertInstanceOf(IntArrayTag.class, SnbtParser.parse("[I; 1b, 2s, 3i]")).value());
+        assertArrayEquals(new long[]{1, 2, 3, 4},
+            assertInstanceOf(LongArrayTag.class, SnbtParser.parse("[L; 1b, 2s, 3i, 4]")).value());
+    }
+
+    @Test
+    public void runsOperations() {
+        assertEquals(new ByteTag((byte) 1), SnbtParser.parse("bool(2.5)"));
+        assertEquals(new ByteTag((byte) 0), SnbtParser.parse("bool ( false, )"));
+        assertArrayEquals(new int[]{0x12345678, 0x12341234, 0x12341234, 0x56789abc}, assertInstanceOf(
+            IntArrayTag.class, SnbtParser.parse("uuid(\"12345678-1234-1234-1234-123456789abc\")")).value());
+        for (String snbt : List.of("bool()", "bool(1, 2)", "bool(a)", "uuid(1)", "uuid(x)", "BOOL(1)", "other(1)",
+            "bool(1", "bool(,)", "1(2)", "bool(".repeat(100_000))) {
+            assertParseError(snbt);
+        }
+    }
+
+    @Test
+    public void reportsWhereVersionDependentSyntaxIsUsed() {
+        assertSyntax("{1a: 1b, b: [1, 2s], c: -1.5e3, d: 1e5f, 'e': \"\\\\ \\\" '\"}", "MIXED_LIST 2s");
+        assertSyntax("[0xFF, 0b11, 1_0, 7i, 1]", "HEXADECIMAL_NUMBER 0xFF", "BINARY_NUMBER 0b11",
+            "DIGIT_SEPARATOR 1_0", "INTEGER_SUFFIX 7i");
+        assertSyntax("[240ub, 1sb]", "INTEGER_SUFFIX 240ub", "INTEGER_SUFFIX 1sb");
+        assertSyntax("[1e5, 1_0.5]", "BARE_EXPONENT 1e5", "DIGIT_SEPARATOR 1_0.5");
+        assertSyntax("['a\\nb\\'\\\"', \"\\'\"]", "ESCAPE_SEQUENCE \\n", "ESCAPE_SEQUENCE \\\"",
+            "ESCAPE_SEQUENCE \\'");
+        assertSyntax("[[B; 1, 2b, true], [B; 0x1]]", "CONVERTED_ARRAY_ELEMENT 1", "BOOLEAN_ARRAY_ELEMENT true",
+            "HEXADECIMAL_NUMBER 0x1");
+        assertSyntax("[[I; 1, 2b], [I;]]", "CONVERTED_ARRAY_ELEMENT 2b");
+        assertSyntax("{a: bool( 1 )}", "OPERATION bool( 1 )");
+        assertSyntax("[1, a, b, 1b]", "MIXED_LIST a");
+        assertSyntax("[1st, 007, -]", "NUMBER_LIKE_TEXT 1st", "NUMBER_LIKE_TEXT 007", "NUMBER_LIKE_TEXT -");
+    }
+
+    @Test
+    public void readsNumbersLikeTheGivenVersion() {
+        for (String number : List.of("2e3", "0xFF", "0b11", "1_000", "1_0.5", "7i", "240ub", "0x100000000")) {
+            assertEquals(new StringTag(number), SnbtParser.parse(number, "1.20.1"), number);
+        }
+
+        for (String version : new String[]{"1.21.5", null}) {
+            assertEquals(new DoubleTag(2000), SnbtParser.parse("2e3", version));
+            assertEquals(new IntTag(255), SnbtParser.parse("0xFF", version));
+        }
+
+        for (String number : List.of("1b", "-5", "1.5e3", "2e3f", "2e3d", ".5")) {
+            assertEquals(SnbtParser.parse(number), SnbtParser.parse(number, "1.20.1"), number);
+        }
+
+        assertArrayEquals(new int[]{255},
+            assertInstanceOf(IntArrayTag.class, SnbtParser.parse("[I; 0xFF]", "1.20.1")).value());
+        assertEquals(new ByteTag((byte) 1), SnbtParser.parse("bool(0xFF)", "1.20.1"));
+    }
+
+    @Test
+    public void reportsWhichNumbersOtherVersionsReadAsText() {
+        List<Boolean> text = new ArrayList<>();
+        SnbtParser.parse("{a: 0xFF, b: 2e3, c: [I; 0xFF], d: bool(0xFF)}", use -> text.add(use.otherwiseText()));
+        assertEquals(List.of(true, true, false, false, false), text);
+    }
+
+    @Test
+    public void reportsSyntaxUsedBeforeAnError() {
+        List<SnbtSyntax.Use> uses = new ArrayList<>();
+        assertThrows(NbtParseException.class, () -> SnbtParser.parse("[0xFF, }", uses::add));
+        assertEquals(List.of(new SnbtSyntax.Use(SnbtSyntax.HEXADECIMAL_NUMBER, 1, 5, true)), uses);
     }
 
     @Test
@@ -269,8 +411,8 @@ public class SnbtParserTest {
 
     @Test
     public void rejectsArrayElementsOfTheWrongType() {
-        for (String snbt : List.of("[B; 1]", "[B; 1b, 2]", "[B; 1s]", "[I; 1L]", "[I; 1b]", "[I; \"1\"]", "[L; 1]",
-            "[L; 1.5]", "[I; [1]]", "[I; {}]")) {
+        for (String snbt : List.of("[B; 1s]", "[B; 1i]", "[B; 200]", "[I; 1L]", "[I; true]", "[I; \"1\"]", "[L; 1.5]",
+            "[I; [1]]", "[I; {}]", "[B; bool(1)]")) {
             assertParseError(snbt);
         }
     }
@@ -287,8 +429,9 @@ public class SnbtParserTest {
 
     @Test
     public void rejectsMalformedStructure() {
-        for (String snbt : List.of("", "   ", "{", "}", "[", "]", "{a: 1", "{a 1}", "{a:}", "{: 1}", "{a: 1,}",
-            "{a: 1 b: 2}", "{,}", "[1,]", "[1 2]", "[,]", "[B; 1b,]", "[B; 1b", "[B;", "{} {}", "1 2", "{a: b:c}",
+        for (String snbt : List.of("", "   ", "{", "}", "[", "]", "{a: 1", "{a 1}", "{a:}", "{: 1}", "{a: 1,,}",
+            "{a: 1 b: 2}", "{,}", "[1,,]", "[1 2]", "[,]", "[B; 1b,,]", "[B; ,]", "[B; 1b", "[B;", "{} {}", "1 2",
+            "{a: b:c}",
             "{a: 1}}", "[1]]", ",", ":", "{a: minecraft:stone}")) {
             assertParseError(snbt);
         }
@@ -302,8 +445,8 @@ public class SnbtParserTest {
         NbtParseException unterminated = assertParseError("{\n  a: \"abc");
         assertTrue(unterminated.getMessage().contains("line 2, column 6"), unterminated.getMessage());
 
-        NbtParseException mixed = assertParseError("[1, 2, \"three\"]");
-        assertTrue(mixed.getMessage().contains("line 1, column 8"), mixed.getMessage());
+        NbtParseException element = assertParseError("[I; 1, \"two\"]");
+        assertTrue(element.getMessage().contains("line 1, column 8"), element.getMessage());
     }
 
     @Test
@@ -324,11 +467,11 @@ public class SnbtParserTest {
     @Test
     public void recognisesNumbersTheSameWayItParsesThem() {
         for (String number : List.of("1b", "2S", "3", "-4L", "5.5f", "6D", ".5", "3.", "1.5e3", "+7", "128b", "NaNf",
-            "-Infinityd")) {
+            "-Infinityd", "1e5", "0xFF", "0b1", "1_000", "240ub")) {
             assertTrue(SnbtParser.isNumber(number), number);
         }
 
-        for (String word : List.of("abc", "01", "1e5", "1.5.5", "true", "1bb", "-", "")) {
+        for (String word : List.of("abc", "01", "1_", "_1", "0x", "1.5.5", "true", "1bb", "-", "")) {
             assertFalse(SnbtParser.isNumber(word), word);
         }
     }
@@ -356,6 +499,12 @@ public class SnbtParserTest {
     public void rejectsNestingThatWouldOverflowTheStack() {
         assertParseError("[".repeat(100_000));
         assertParseError("{a:".repeat(100_000));
+    }
+
+    private static void assertSyntax(String snbt, String... expected) {
+        List<String> uses = new ArrayList<>();
+        SnbtParser.parse(snbt, use -> uses.add(use.syntax() + " " + snbt.substring(use.start(), use.end())));
+        assertEquals(List.of(expected), uses, snbt);
     }
 
     private static NbtParseException assertParseError(String snbt) {

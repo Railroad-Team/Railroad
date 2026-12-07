@@ -37,6 +37,14 @@ public class SnbtSyntaxHighlightingTest {
         assertEquals(List.of("number:1b", "number:2S", "number:3", "number:4L", "number:5.5f", "number:6D",
             "number:.5", "number:3.", "number:1.5e3", "number:+7", "number:128b"),
             styled("[1b, 2S, 3, 4L, 5.5f, 6D, .5, 3., 1.5e3, +7, 128b]"));
+        assertEquals(List.of("number:0xFF", "number:0b1", "number:1_0", "number:240ub", "number:1e5"),
+            styled("[0xFF, 0b1, 1_0, 240ub, 1e5]"));
+    }
+
+    @Test
+    public void highlightsOperations() {
+        assertEquals(List.of("keyword:bool", "number:1", "keyword:uuid", "string:\"x\"", "string:bool"),
+            styled("[bool(1), uuid (\"x\"), bool]"));
     }
 
     @Test

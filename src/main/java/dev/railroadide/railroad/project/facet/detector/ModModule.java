@@ -4,7 +4,7 @@ import dev.railroadide.railroad.Railroad;
 import dev.railroadide.railroad.gradle.model.GradleBuildModel;
 import dev.railroadide.railroad.plugin.spi.dto.Project;
 import dev.railroadide.railroad.project.facet.data.MinecraftModFacetData;
-import dev.railroadide.railroad.utility.FileUtils;
+import dev.railroadide.railroad.utility.ProjectPathIdentityUtils;
 import dev.railroadide.railroadplugin.dto.RailroadModule;
 import org.jetbrains.annotations.Nullable;
 
@@ -150,10 +150,10 @@ public record ModModule(
      * @throws IOException if the project directory cannot be listed
      */
     public static Optional<String> minecraftVersion(Project project, Path file) throws IOException {
-        Path target = FileUtils.normalizePath(file);
+        Path target = ProjectPathIdentityUtils.normalize(file);
         List<ModModule> modules = of(project);
         List<ModModule> containing = modules.stream()
-            .filter(module -> target.startsWith(FileUtils.normalizePath(module.directory())))
+            .filter(module -> target.startsWith(ProjectPathIdentityUtils.normalize(module.directory())))
             .sorted(Comparator.comparingInt((ModModule module) -> module.directory().getNameCount()).reversed())
             .toList();
         Optional<String> resolved = containing.stream().map(ModModule::dependencyMinecraftVersion)

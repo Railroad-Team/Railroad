@@ -1716,6 +1716,14 @@ public class CodeEditorPane extends TextEditorPane {
         activeDiagnosticsContext = null;
     }
 
+    /**
+     * Analyses the document again after something other than its text or workspace changed the result. Call on the
+     * JavaFX thread.
+     */
+    public void refreshDiagnostics() {
+        requestDiagnostics();
+    }
+
     private void installDiagnostics() {
         if (!supportsDiagnostics())
             return;

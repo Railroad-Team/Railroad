@@ -13,21 +13,44 @@ import dev.railroadide.railroad.ide.sst.request.api.FeatureResult;
 import dev.railroadide.railroad.minecraft.nbt.io.exception.NbtParseException;
 import dev.railroadide.railroad.minecraft.nbt.snbt.SnbtParseException;
 import dev.railroadide.railroad.minecraft.nbt.snbt.SnbtParser;
+import dev.railroadide.railroad.minecraft.nbt.snbt.SnbtSyntax;
 import org.jetbrains.annotations.NotNull;
 
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 
 /**
- * Reports the first SNBT syntax error in a document, underlining the token where parsing failed.
+ * Reports the first SNBT syntax error in a document, and syntax that the Minecraft version it is written for cannot
+ * read.
  */
 public final class SnbtDiagnosticsProvider implements DiagnosticsProvider<TextEditorDiagnostic> {
     /**
      * Code of an SNBT syntax error.
      */
     public static final String SYNTAX_ERROR = "SNBT_SYNTAX_ERROR";
+    /**
+     * Code of valid SNBT syntax that the target version cannot read.
+     */
+    public static final String UNSUPPORTED_SYNTAX = "SNBT_UNSUPPORTED_SYNTAX";
     private static final String SOURCE = "railroad:snbt";
+
+    private final Function<Path, Optional<String>> targetVersion;
+
+    /**
+     * Creates a provider that checks syntax against a target version.
+     *
+     * @param targetVersion finds the ID of the Minecraft version a file is written for, or empty to accept any syntax.
+     *            It is called on a background thread, and only for files with version-dependent syntax.
+     */
+    public SnbtDiagnosticsProvider(Function<Path, Optional<String>> targetVersion) {
+        this.targetVersion = Objects.requireNonNull(targetVersion, "targetVersion");
+    }
 
     @Override
     public @NotNull List<TextEditorDiagnostic> compute(DocumentSnapshot snapshot) {
@@ -44,24 +67,38 @@ public final class SnbtDiagnosticsProvider implements DiagnosticsProvider<TextEd
             return new FeatureResult<>(context, List.of());
 
         String text = snapshot.text();
-        String message;
-        int offset;
+        List<SnbtSyntax.Use> uses = new ArrayList<>();
+        List<TextEditorDiagnostic> diagnostics = new ArrayList<>();
         try {
-            SnbtParser.parse(text);
-            return new FeatureResult<>(context, List.of());
+            SnbtParser.parse(text, uses::add);
         } catch (SnbtParseException exception) {
-            message = exception.reason();
-            offset = exception.offset();
+            int[] range = range(text, exception.offset());
+            diagnostics.add(error(snapshot, range[0], range[1], SYNTAX_ERROR, exception.reason()));
         } catch (NbtParseException exception) {
-            message = exception.getMessage();
-            offset = 0;
+            int[] range = range(text, 0);
+            diagnostics.add(error(snapshot, range[0], range[1], SYNTAX_ERROR, exception.getMessage()));
         }
 
-        int[] range = range(text, offset);
-        var diagnostic = new TextEditorDiagnostic(Location.TextLocation.from(snapshot, range[0], range[1]),
-            DiagnosticSeverity.ERROR, SYNTAX_ERROR, message, SOURCE, DiagnosticOrigin.SYNTAX, Set.of(), List.of(),
-            null);
-        return new FeatureResult<>(context, DiagnosticsProvider.validated(List.of(diagnostic), context));
+        if (!uses.isEmpty()) {
+            snapshot.uri().filePath().flatMap(targetVersion).ifPresent(version -> uses.stream()
+                .filter(use -> !use.syntax().isReadableBy(version))
+                .map(use -> error(snapshot, use.start(), use.end(), UNSUPPORTED_SYNTAX,
+                    use.describeProblem(version)))
+                .forEach(diagnostics::add));
+        }
+
+        return new FeatureResult<>(context, DiagnosticsProvider.validated(diagnostics, context));
+    }
+
+    private static TextEditorDiagnostic error(
+        TextDocumentSnapshot snapshot,
+        int start,
+        int end,
+        String code,
+        String message
+    ) {
+        return new TextEditorDiagnostic(Location.TextLocation.from(snapshot, start, end), DiagnosticSeverity.ERROR,
+            code, message, SOURCE, DiagnosticOrigin.SYNTAX, Set.of(), List.of(), null);
     }
 
     /**

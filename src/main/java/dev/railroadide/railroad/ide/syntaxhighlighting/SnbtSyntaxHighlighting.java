@@ -10,7 +10,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Highlights SNBT keys, strings, numbers, booleans and typed array prefixes.
+ * Highlights SNBT keys, strings, numbers, booleans, operations and typed array prefixes.
  */
 public final class SnbtSyntaxHighlighting {
     private static final Pattern PATTERN = Pattern.compile(
@@ -49,7 +49,7 @@ public final class SnbtSyntaxHighlighting {
         if (matcher.group("ARRAY") != null)
             return "keyword";
 
-        if (isFollowedByColon(text, matcher.end()))
+        if (isFollowedBy(text, matcher.end(), ':'))
             return "name";
 
         String bare = matcher.group("BARE");
@@ -59,17 +59,18 @@ public final class SnbtSyntaxHighlighting {
         if (SnbtParser.isNumber(bare))
             return "number";
 
-        if (bare.equalsIgnoreCase("true") || bare.equalsIgnoreCase("false"))
+        if (bare.equalsIgnoreCase("true") || bare.equalsIgnoreCase("false")
+            || isFollowedBy(text, matcher.end(), '('))
             return "keyword";
 
         return "string";
     }
 
-    private static boolean isFollowedByColon(String text, int position) {
+    private static boolean isFollowedBy(String text, int position, char expected) {
         while (position < text.length() && Character.isWhitespace(text.charAt(position))) {
             position++;
         }
 
-        return position < text.length() && text.charAt(position) == ':';
+        return position < text.length() && text.charAt(position) == expected;
     }
 }
