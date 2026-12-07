@@ -59,3 +59,13 @@
     -fx-background-color: #c3c3c3; /* Light Grey */
     -fx-text-fill: #2b2b2b;
 }
+
+.facet-forge {
+    -fx-background-color: #3b4a63; /* Navy */
+    -fx-text-fill: #ffffff;
+}
+
+.facet-neoforge {
+    -fx-background-color: #d7742f; /* Burnt Orange */
+    -fx-text-fill: #2b1503;
+}
