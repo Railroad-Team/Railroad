@@ -29,6 +29,8 @@ railroad.generic.browse=Обзор
 railroad.generic.enable=Включить
 railroad.generic.disable=Выключить
 railroad.generic.dismiss=Отклонить
+railroad.generic.proceed=Продолжить
+railroad.generic.error=Ошибка
 railroad.generic.unknown=Неизвестно
 
 # =============================================================================

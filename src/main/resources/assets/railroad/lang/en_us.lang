@@ -30,6 +30,8 @@ railroad.generic.browse=Browse
 railroad.generic.enable=Enable
 railroad.generic.disable=Disable
 railroad.generic.dismiss=Dismiss
+railroad.generic.proceed=Proceed
+railroad.generic.error=Error
 railroad.generic.unknown=Unknown
 railroad.generic.download=Download
 
