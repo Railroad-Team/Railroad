@@ -28,7 +28,7 @@ public class RegionLanguageSupport extends BaseBinaryLanguageSupport {
 
     @Override
     public EditorOpenView open(Project project, DocumentId documentId, Path file) {
-        var pane = new RegionViewerPane(file);
+        var pane = new RegionViewerPane(project, file);
         return new EditorOpenView(
             pane,
             new ReadOnlyObjectWrapper<TextEditorPane>().getReadOnlyProperty(),

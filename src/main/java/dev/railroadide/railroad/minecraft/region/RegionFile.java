@@ -35,7 +35,7 @@ public record RegionFile(List<RegionChunk> chunks) {
     /**
      * Number of chunks along each side of a region.
      */
-    private static final int REGION_WIDTH = 32;
+    public static final int REGION_WIDTH = 32;
 
     /**
      * Number of entries in each table, one for every chunk the region can hold.

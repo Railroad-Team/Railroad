@@ -1,8 +1,10 @@
 package dev.railroadide.railroad.ide.ui;
 
+import dev.railroadide.railroad.localization.L18n;
 import dev.railroadide.railroad.minecraft.nbt.tag.NbtTag;
 import dev.railroadide.railroad.minecraft.nbt.tag.impl.*;
 import dev.railroadide.railroad.minecraft.region.Heightmap;
+import dev.railroadide.railroad.minecraft.region.SectionBlocks;
 import javafx.geometry.Pos;
 import javafx.geometry.Rectangle2D;
 import javafx.scene.Node;
@@ -70,10 +72,9 @@ public class ChunkAnnotator implements NbtAnnotator {
     }
 
     private @Nullable Node renderHeightmap(long[] longs) {
-        if (longs.length != 37)
-            return null;
-
         int[] heights = Heightmap.unpack(longs);
+        if (heights == null)
+            return null;
 
         int lowest = Integer.MAX_VALUE;
         int highest = Integer.MIN_VALUE;
@@ -87,17 +88,17 @@ public class ChunkAnnotator implements NbtAnnotator {
             }
         }
 
-        var image = new WritableImage(16, 16);
-        for (int x = 0; x < 16; x++) {
-            for (int z = 0; z < 16; z++) {
-                int height = heights[x + z * 16];
+        var image = new WritableImage(SectionBlocks.SIZE, SectionBlocks.SIZE);
+        for (int x = 0; x < SectionBlocks.SIZE; x++) {
+            for (int z = 0; z < SectionBlocks.SIZE; z++) {
+                int height = heights[x + z * SectionBlocks.SIZE];
                 double brightness = highest == lowest ? 0.5 : (double) (height - lowest) / (highest - lowest);
                 image.getPixelWriter().setColor(x, z, Color.gray(brightness));
             }
         }
 
         ImageView view = createView(image, 16);
-        var tooltip = new Tooltip(lowest + " to " + highest + " blocks above the bottom of the world");
+        var tooltip = new Tooltip(L18n.localize("railroad.region.viewer.heightmap", lowest, highest));
         tooltip.setGraphic(createView(image, 192));
         tooltip.setContentDisplay(ContentDisplay.TOP);
         tooltip.setShowDelay(Duration.millis(200));
@@ -118,8 +119,8 @@ public class ChunkAnnotator implements NbtAnnotator {
         if (!(section.entries().get("Y") instanceof ByteTag(byte value)))
             return null;
 
-        int bottom = value * 16;
-        return "blocks " + bottom + " to " + (bottom + 15);
+        int bottom = value * SectionBlocks.SIZE;
+        return L18n.localize("railroad.region.viewer.section", bottom, bottom + SectionBlocks.SIZE - 1);
     }
 
     private static @Nullable String describeBlockEntity(CompoundTag blockEntity) {
@@ -129,7 +130,7 @@ public class ChunkAnnotator implements NbtAnnotator {
             || !(blockEntity.entries().get("z") instanceof IntTag(int z)))
             return null;
 
-        return value + " at (" + x + ", " + y + ", " + z + ")";
+        return L18n.localize("railroad.region.viewer.block_entity", value, x, y, z);
     }
 
     private @Nullable String describePalette(CompoundTag palette) {

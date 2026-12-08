@@ -1,5 +1,7 @@
 package dev.railroadide.railroad.ide.ui;
 
+import dev.railroadide.railroad.localization.L18n;
+import dev.railroadide.railroad.localization.Languages;
 import dev.railroadide.railroad.minecraft.nbt.tag.NbtTag;
 import dev.railroadide.railroad.minecraft.nbt.tag.impl.*;
 import javafx.application.Platform;
@@ -46,6 +48,7 @@ public class ChunkAnnotatorTest {
         }
 
         assertTrue(started.await(10, TimeUnit.SECONDS));
+        L18n.loadLanguage(Languages.EN_US);
     }
 
     @Test
@@ -70,7 +73,7 @@ public class ChunkAnnotatorTest {
         assertEquals("minecraft:stone", text(PALETTE_ENTRY, STONE));
         assertNull(annotate(null, PALETTE_ENTRY, new CompoundTag(Map.of())));
 
-        try (var icons = new BlockIcons(createEmptyJar())) {
+        try (var icons = new BlockIcons(createEmptyJar(), List.of())) {
             assertInstanceOf(Label.class, annotate(icons, PALETTE_ENTRY, STONE));
         }
     }
@@ -151,7 +154,7 @@ public class ChunkAnnotatorTest {
         private final Image icon;
 
         private FixedIcons(Path jar, Image icon) throws IOException {
-            super(jar);
+            super(jar, List.of());
             this.icon = icon;
         }
 

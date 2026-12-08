@@ -43,6 +43,8 @@ public record ModModule(
     private static final String MINECRAFT_VERSION = "minecraft_version";
     private static final Pattern CATALOG_VERSION = Pattern.compile("(?m)^\\s*minecraft\\s*=\\s*\"([^\"]+)\"");
     private static final List<String> RESOURCE_DIRECTORIES = List.of("src/main/resources", "src/main/templates");
+    private static final List<String> ASSET_DIRECTORIES = List.of(
+        "src/main/resources", "src/client/resources", "src/main/generated", "src/generated/resources");
     private static final Pattern PLACEHOLDER = Pattern.compile(
         "\\$\\{(?:(?:project|rootProject)\\.)?(\\w+)}");
     private static final Pattern COMMENT = Pattern.compile("(?ms)^\\s*//.*?$|/\\*.*?\\*/");
@@ -185,6 +187,23 @@ public record ModModule(
         return Stream.concat(RESOURCE_DIRECTORIES.stream().map(directory::resolve), imported)
             .map(resources -> resources.resolve(path))
             .filter(Files::isRegularFile).findFirst();
+    }
+
+    /**
+     * Lists the resource directories of the module that contain assets, including generated ones. Before the project is
+     * imported, these are the usual directories of the mod loaders.
+     *
+     * @return existing directories, each with an {@code assets} directory inside
+     */
+    public List<Path> assetDirectories() {
+        Stream<Path> imported = model == null
+            ? Stream.empty()
+            : model.getContentRoots().stream()
+                .flatMap(root -> root.getResourceDirectories().stream())
+                .map(resources -> resources.getDirectory().toPath());
+        return Stream.concat(ASSET_DIRECTORIES.stream().map(directory::resolve), imported)
+            .filter(resources -> Files.isDirectory(resources.resolve("assets")))
+            .distinct().toList();
     }
 
     /**

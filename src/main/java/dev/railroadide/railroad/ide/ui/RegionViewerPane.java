@@ -5,7 +5,13 @@ import dev.railroadide.railroad.ide.activity.BackgroundActivities;
 import dev.railroadide.railroad.minecraft.nbt.NbtParser;
 import dev.railroadide.railroad.minecraft.nbt.io.exception.NbtParseException;
 import dev.railroadide.railroad.minecraft.nbt.tag.NbtTag;
-import dev.railroadide.railroad.minecraft.region.*;
+import dev.railroadide.railroad.minecraft.region.ClientJar;
+import dev.railroadide.railroad.minecraft.region.RegionChunk;
+import dev.railroadide.railroad.minecraft.region.RegionFile;
+import dev.railroadide.railroad.minecraft.region.SectionBlocks;
+import dev.railroadide.railroad.minecraft.region.WorldVersion;
+import dev.railroadide.railroad.plugin.spi.dto.Project;
+import dev.railroadide.railroad.project.facet.detector.ModModule;
 import dev.railroadide.railroad.ui.RRButton;
 import dev.railroadide.railroad.ui.localized.LocalizedLabel;
 import javafx.application.Platform;
@@ -40,7 +46,8 @@ public class RegionViewerPane extends BorderPane {
     private final NbtViewerPane viewer = new NbtViewerPane();
     private final BorderPane chunkPane = new BorderPane(viewer);
     private final GridPane grid = new GridPane();
-    private final Region[][] squares = new Region[32][32];
+    private final Region[][] squares = new Region[RegionFile.REGION_WIDTH][RegionFile.REGION_WIDTH];
+    private final Project project;
     private @Nullable Region selectedRegion;
     private @Nullable RegionChunk selectedChunk;
     private @Nullable BlockIcons icons;
@@ -50,11 +57,24 @@ public class RegionViewerPane extends BorderPane {
     /**
      * Creates a viewer and starts reading the file. The viewer is blank until the file is read.
      *
+     * @param project project whose textures and biomes are used for its own blocks
      * @param file region file to show
      */
-    public RegionViewerPane(Path file) {
+    public RegionViewerPane(Project project, Path file) {
+        this.project = project;
         getStyleClass().add("region-viewer");
         Thread.ofVirtual().name("railroad-region-load").start(() -> load(file));
+    }
+
+    private List<Path> findAssetFolders() {
+        try {
+            return ModModule.of(project).stream()
+                .flatMap(module -> module.assetDirectories().stream())
+                .distinct().toList();
+        } catch (IOException exception) {
+            Railroad.LOGGER.warn("Failed to find the assets of {}", project.getPath(), exception);
+            return List.of();
+        }
     }
 
     private void load(Path file) {
@@ -98,7 +118,7 @@ public class RegionViewerPane extends BorderPane {
     private void download(String version, HBox bar, RRButton button) {
         try (
             BackgroundActivities.Handle _ = BackgroundActivities.shared().start("railroad.region.viewer.downloading")) {
-            var icons = new BlockIcons(ClientJar.download(version));
+            var icons = new BlockIcons(ClientJar.download(version), findAssetFolders());
             Platform.runLater(() -> {
                 setIcons(icons);
                 chunkPane.setTop(null);
@@ -149,7 +169,7 @@ public class RegionViewerPane extends BorderPane {
         for (int x = 0; x < squares.length; x++) {
             for (int z = 0; z < squares[x].length; z++) {
                 var square = new Region();
-                square.setMinSize(16, 16);
+                square.setMinSize(SectionBlocks.SIZE, SectionBlocks.SIZE);
                 square.getStyleClass().add("region-chunk");
                 squares[x][z] = square;
                 grid.add(square, x, z);
@@ -250,13 +270,13 @@ public class RegionViewerPane extends BorderPane {
         return message;
     }
 
-    private static @Nullable BlockIcons openIcons(@Nullable String version) {
+    private @Nullable BlockIcons openIcons(@Nullable String version) {
         if (version == null)
             return null;
 
         try {
             Path jar = ClientJar.find(version).orElse(null);
-            return jar == null ? null : new BlockIcons(jar);
+            return jar == null ? null : new BlockIcons(jar, findAssetFolders());
         } catch (IOException | InvalidPathException exception) {
             Railroad.LOGGER.warn("Failed to load block icons for Minecraft {}", version, exception);
             return null;

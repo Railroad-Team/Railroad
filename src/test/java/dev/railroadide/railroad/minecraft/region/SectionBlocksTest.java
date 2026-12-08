@@ -59,9 +59,41 @@ public class SectionBlocksTest {
     }
 
     @Test
-    public void findsNothingInASectionWithoutBlocks() {
+    public void findsEveryBiomeInCubesOfFourBlocks() {
+        for (int paletteSize : new int[]{1, 2, 3, 4, 5, 9}) {
+            int bits = 1;
+            while (1 << bits < paletteSize) {
+                bits++;
+            }
+
+            int perLong = 64 / bits;
+            long[] longs = new long[Math.ceilDiv(64, perLong)];
+            for (int index = 0; index < 64; index++) {
+                longs[index / perLong] |= (long) (index % paletteSize) << index % perLong * bits;
+            }
+
+            List<NbtTag> palette = IntStream.range(0, paletteSize)
+                .<NbtTag>mapToObj(index -> new StringTag("biome" + index)).toList();
+            Map<String, NbtTag> biomes = paletteSize == 1
+                ? Map.of("palette", new ListTag((byte) 8, palette))
+                : Map.of("palette", new ListTag((byte) 8, palette), "data", new LongArrayTag(longs));
+            var section = new CompoundTag(Map.of("biomes", new CompoundTag(biomes)));
+            for (int x = 0; x < 16; x++) {
+                for (int y = 0; y < 16; y++) {
+                    for (int z = 0; z < 16; z++) {
+                        int index = x / 4 + z / 4 * 4 + y / 4 * 16;
+                        assertEquals("biome" + index % paletteSize, SectionBlocks.findBiome(section, x, y, z));
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    public void findsNothingInASectionWithoutBlocksOrBiomes() {
         assertNull(SectionBlocks.find(new CompoundTag(Map.of()), 0, 0, 0));
         assertNull(SectionBlocks.find(section(Map.of()), 0, 0, 0));
+        assertNull(SectionBlocks.findBiome(section(Map.of()), 0, 0, 0));
     }
 
     private static CompoundTag section(Map<String, NbtTag> blockStates) {

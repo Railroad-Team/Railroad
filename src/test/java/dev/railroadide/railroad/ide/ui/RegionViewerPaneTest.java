@@ -3,6 +3,7 @@ package dev.railroadide.railroad.ide.ui;
 import dev.railroadide.railroad.ide.language.impl.RegionLanguageSupport;
 import dev.railroadide.railroad.ide.sst.provider.api.LanguageMatchInput;
 import dev.railroadide.railroad.localization.L18n;
+import dev.railroadide.railroad.localization.Languages;
 import dev.railroadide.railroad.minecraft.nbt.NbtSerializer;
 import dev.railroadide.railroad.minecraft.nbt.io.NbtCompression;
 import dev.railroadide.railroad.minecraft.nbt.tag.NbtTag;
@@ -12,6 +13,7 @@ import dev.railroadide.railroad.minecraft.nbt.tag.impl.IntTag;
 import dev.railroadide.railroad.minecraft.nbt.tag.impl.ListTag;
 import dev.railroadide.railroad.minecraft.nbt.tag.impl.LongArrayTag;
 import dev.railroadide.railroad.minecraft.nbt.tag.impl.StringTag;
+import dev.railroadide.railroad.project.RailroadProject;
 import dev.railroadide.railroad.ui.RRButton;
 import javafx.application.Platform;
 import javafx.css.PseudoClass;
@@ -19,6 +21,7 @@ import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.Label;
 import javafx.scene.image.ImageView;
+import javafx.scene.image.WritableImage;
 import javafx.scene.input.MouseButton;
 import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.GridPane;
@@ -59,6 +62,7 @@ public class RegionViewerPaneTest {
         }
 
         assertTrue(started.await(10, TimeUnit.SECONDS));
+        L18n.loadLanguage(Languages.EN_US);
     }
 
     @Test
@@ -250,7 +254,7 @@ public class RegionViewerPaneTest {
     private BlockIcons emptyIcons(String name) throws IOException {
         Path jar = tempDirectory.resolve(name);
         new ZipOutputStream(Files.newOutputStream(jar)).close();
-        return new BlockIcons(jar);
+        return new BlockIcons(jar, List.of());
     }
 
     private static void setIcons(RegionViewerPane pane, BlockIcons icons) throws ReflectiveOperationException {
@@ -274,7 +278,8 @@ public class RegionViewerPaneTest {
 
     private static RegionViewerPane open(Path file) throws Exception {
         RegionViewerPane pane = onFxThread(() -> {
-            var created = new RegionViewerPane(file);
+            var created = new RegionViewerPane(new RailroadProject(file.getParent(), "Region", new WritableImage(1, 1)),
+                file);
             new Scene(created, 1200, 800);
             return created;
         });

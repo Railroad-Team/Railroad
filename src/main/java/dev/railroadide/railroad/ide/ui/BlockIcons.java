@@ -2,42 +2,42 @@ package dev.railroadide.railroad.ide.ui;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import dev.railroadide.railroad.Railroad;
+import dev.railroadide.railroad.minecraft.region.BiomeColors;
+import dev.railroadide.railroad.minecraft.region.GameAssets;
 import javafx.scene.image.Image;
 import javafx.scene.paint.Color;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.*;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
 
 /**
- * Finds a picture for each block in a Minecraft client jar. The picture is one texture of the block's model, not a
- * render of the whole model.
+ * Finds a picture for each block of Minecraft and of the mods in a project. The picture is one texture of the block's
+ * model, not a render of the whole model.
  */
 public class BlockIcons implements AutoCloseable {
     private static final List<String> ICON_KEYS = List.of(
         "all", "cross", "side", "particle", "bottom", "top", "north", "south", "east", "west");
-    private static final List<String> MAP_KEYS = List.of("up", "top", "end", "all", "cross", "side", "particle");
+    private static final List<String> MAP_KEYS = List.of(
+        "content", "up", "top", "end", "all", "cross", "side", "plant", "particle");
 
     private final Map<String, Optional<Image>> icons = new HashMap<>();
     private final Map<String, Optional<Color>> colors = new HashMap<>();
-    private final ZipFile jar;
+    private final Map<String, BiomeColors> biomes = new HashMap<>();
+    private final GameAssets assets;
 
     /**
      * Opens a client jar, which stays open until {@link #close()} is called.
      *
      * @param jar client jar to read
+     * @param folders resource folders of mods, which are searched before the jar
      * @throws IOException if the jar cannot be opened
      */
-    public BlockIcons(Path jar) throws IOException {
-        this.jar = new ZipFile(jar.toFile());
+    public BlockIcons(Path jar, List<Path> folders) throws IOException {
+        assets = new GameAssets(jar, folders);
     }
 
     /**
@@ -57,12 +57,8 @@ public class BlockIcons implements AutoCloseable {
             if (texture == null)
                 return Optional.empty();
 
-            ZipEntry entry = jar.getEntry(assetPath("textures", texture, ".png"));
-            if (entry == null)
-                return Optional.empty();
-
-            try (InputStream input = jar.getInputStream(entry)) {
-                return Optional.of(new Image(input));
+            try (InputStream input = assets.open(assetPath("textures", texture, ".png"))) {
+                return input == null ? Optional.empty() : Optional.of(new Image(input));
             }
         } catch (IOException | RuntimeException exception) {
             Railroad.LOGGER.warn("Failed to load the icon of {}", block, exception);
@@ -120,20 +116,40 @@ public class BlockIcons implements AutoCloseable {
     }
 
     /**
-     * Finds the color of a block on a map, which is the average color of its top. Blocks that Minecraft tints by biome
-     * get a fixed tint. Results are remembered, including blocks without a color.
+     * Finds the color of a block on a map, which is the average color of its top. Grass, leaves and water are tinted
+     * like
+     * in Minecraft, which depends on the biome for most of them.
      *
      * @param block block ID, such as {@code minecraft:stone}
+     * @param biome biome ID, such as {@code minecraft:plains}
      * @return average color, or null if the block has no known texture
      */
-    public synchronized @Nullable Color findColor(String block) {
-        return colors.computeIfAbsent(block,
+    public synchronized @Nullable Color findColor(String block, String biome) {
+        Color color = colors.computeIfAbsent(block,
             name -> loadImage(name, MAP_KEYS)
-                .map(image -> average(image, tint(name))))
+                .map(BlockIcons::average))
             .orElse(null);
+        if (color == null)
+            return null;
+
+        Color tint = tint(block, biomes.computeIfAbsent(biome, this::loadBiome));
+        return Color.color(
+            color.getRed() * tint.getRed(),
+            color.getGreen() * tint.getGreen(),
+            color.getBlue() * tint.getBlue(),
+            color.getOpacity());
     }
 
-    private static Color average(Image image, Color tint) {
+    private BiomeColors loadBiome(String biome) {
+        try {
+            return BiomeColors.load(assets, biome);
+        } catch (IOException | RuntimeException exception) {
+            Railroad.LOGGER.warn("Failed to load the colors of {}", biome, exception);
+            return new BiomeColors(Color.WHITE, Color.WHITE, Color.WHITE, Color.WHITE);
+        }
+    }
+
+    private static Color average(Image image) {
         double red = 0;
         double green = 0;
         double blue = 0;
@@ -155,22 +171,26 @@ public class BlockIcons implements AutoCloseable {
         if (pixels == 0)
             return Color.TRANSPARENT;
 
-        return Color.color(
-            red / pixels * tint.getRed(),
-            green / pixels * tint.getGreen(),
-            blue / pixels * tint.getBlue());
+        return Color.color(red / pixels, green / pixels, blue / pixels);
     }
 
-    private static Color tint(String block) {
+    private static Color tint(String block, BiomeColors biome) {
         return switch (block) {
-            case "minecraft:grass_block", "minecraft:short_grass", "minecraft:tall_grass", "minecraft:fern",
-                "minecraft:large_fern", "minecraft:sugar_cane" -> Color.web("#91bd59");
+            case "minecraft:grass_block", "minecraft:grass", "minecraft:short_grass", "minecraft:tall_grass",
+                "minecraft:fern", "minecraft:potted_fern", "minecraft:large_fern", "minecraft:bush",
+                "minecraft:sugar_cane" -> biome.grass();
             case "minecraft:oak_leaves", "minecraft:jungle_leaves", "minecraft:acacia_leaves",
-                "minecraft:dark_oak_leaves", "minecraft:mangrove_leaves", "minecraft:vine" -> Color.web("#77ab2f");
+                "minecraft:dark_oak_leaves", "minecraft:mangrove_leaves", "minecraft:vine" -> biome.foliage();
+            case "minecraft:leaf_litter" -> biome.dryFoliage();
             case "minecraft:birch_leaves" -> Color.web("#80a755");
             case "minecraft:spruce_leaves" -> Color.web("#619961");
             case "minecraft:lily_pad" -> Color.web("#208030");
-            case "minecraft:water", "minecraft:bubble_column" -> Color.web("#3f76e4");
+            // Stems change color as they grow and redstone with its power. These are grown stems and unpowered
+            // redstone.
+            case "minecraft:melon_stem", "minecraft:attached_melon_stem", "minecraft:pumpkin_stem",
+                "minecraft:attached_pumpkin_stem" -> Color.web("#e0c71c");
+            case "minecraft:redstone_wire" -> Color.web("#4c0000");
+            case "minecraft:water", "minecraft:bubble_column", "minecraft:water_cauldron" -> biome.water();
             default -> Color.WHITE;
         };
     }
@@ -178,9 +198,9 @@ public class BlockIcons implements AutoCloseable {
     @Override
     public void close() {
         try {
-            jar.close();
+            assets.close();
         } catch (IOException exception) {
-            Railroad.LOGGER.warn("Failed to close {}", jar.getName(), exception);
+            Railroad.LOGGER.warn("Failed to close the client jar", exception);
         }
     }
 
@@ -196,13 +216,7 @@ public class BlockIcons implements AutoCloseable {
     }
 
     private @Nullable JsonObject readJson(String folder, String id) throws IOException {
-        ZipEntry entry = jar.getEntry(assetPath(folder, id, ".json"));
-        if (entry == null)
-            return null;
-
-        try (var reader = new InputStreamReader(jar.getInputStream(entry), StandardCharsets.UTF_8)) {
-            return JsonParser.parseReader(reader).getAsJsonObject();
-        }
+        return assets.readJson(assetPath(folder, id, ".json"));
     }
 
     private static String assetPath(String folder, String id, String extension) {

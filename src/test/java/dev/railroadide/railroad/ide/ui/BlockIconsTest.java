@@ -29,6 +29,7 @@ public class BlockIconsTest {
     private static final String STONE_STATE = """
         {"variants": {"": {"model": "minecraft:block/stone"}}}""";
 
+    private static final String PLAINS = "minecraft:plains";
     private static final List<String> KEYS = List.of("all", "side", "particle", "top");
 
     @TempDir
@@ -163,7 +164,7 @@ public class BlockIconsTest {
         texture("side", 1, 1, 0xFF0000FF);
         try (BlockIcons icons = open()) {
             assertEquals(Color.BLUE, icons.findIcon("stone").getPixelReader().getColor(0, 0));
-            assertEquals(Color.RED, icons.findColor("stone"));
+            assertEquals(Color.RED, icons.findColor("stone", PLAINS));
         }
     }
 
@@ -174,23 +175,81 @@ public class BlockIconsTest {
             {"textures": {"all": "block/stone"}}""");
         texture("stone", 2, 4, 0xFFFF0000, 0xFF0000FF, 0, 0, 0xFF00FF00, 0xFF00FF00, 0xFF00FF00, 0xFF00FF00);
         try (BlockIcons icons = open()) {
-            assertColor(Color.color(0.5, 0, 0.5), icons.findColor("stone"));
+            assertColor(Color.color(0.5, 0, 0.5), icons.findColor("stone", PLAINS));
         }
     }
 
     @Test
-    public void tintsTheGrayTexturesOfPlantsAndWater() throws IOException {
-        for (String block : List.of("grass_block", "water", "stone")) {
+    public void tintsTheGrayTexturesOfPlantsAndWaterByBiome() throws IOException {
+        for (String block : List.of("grass_block", "oak_leaves", "leaf_litter", "water", "melon_stem", "redstone_wire",
+            "stone")) {
             blockstate(block, STONE_STATE);
         }
 
         model("stone", """
             {"textures": {"all": "block/stone"}}""");
         texture("stone", 1, 1, 0xFFFFFFFF);
+        biome("plains", "#010203", "#040506", "#070809");
+        biome("swamp", "#111213", "#141516", "#171819");
         try (BlockIcons icons = open()) {
-            assertColor(Color.web("#91bd59"), icons.findColor("minecraft:grass_block"));
-            assertColor(Color.web("#3f76e4"), icons.findColor("minecraft:water"));
-            assertColor(Color.WHITE, icons.findColor("minecraft:stone"));
+            assertColor(Color.web("#010203"), icons.findColor("minecraft:grass_block", PLAINS));
+            assertColor(Color.web("#040506"), icons.findColor("minecraft:oak_leaves", PLAINS));
+            assertColor(Color.web("#0a0b0c"), icons.findColor("minecraft:leaf_litter", PLAINS));
+            assertColor(Color.web("#070809"), icons.findColor("minecraft:water", PLAINS));
+            assertColor(Color.web("#e0c71c"), icons.findColor("minecraft:melon_stem", PLAINS));
+            assertColor(Color.web("#4c0000"), icons.findColor("minecraft:redstone_wire", PLAINS));
+            assertColor(Color.WHITE, icons.findColor("minecraft:stone", PLAINS));
+            assertColor(Color.web("#111213"), icons.findColor("minecraft:grass_block", "minecraft:swamp"));
+            assertColor(Color.web("#171819"), icons.findColor("minecraft:water", "minecraft:swamp"));
+        }
+    }
+
+    @Test
+    public void showsWhatIsInsideCauldronsAndFlowerPots() throws IOException {
+        blockstate("water_cauldron", """
+            {"variants": {"": {"model": "block/water_cauldron"}}}""");
+        model("water_cauldron", """
+            {"textures": {"top": "block/iron", "side": "block/iron", "content": "block/gray"}}""");
+        blockstate("potted_fern", """
+            {"variants": {"": {"model": "block/potted_fern"}}}""");
+        model("potted_fern", """
+            {"textures": {"particle": "block/iron", "plant": "block/gray"}}""");
+        texture("iron", 1, 1, 0xFF000000);
+        texture("gray", 1, 1, 0xFFFFFFFF);
+        biome("plains", "#00ff00", "#ff0000", "#0000ff");
+        try (BlockIcons icons = open()) {
+            assertColor(Color.BLUE, icons.findColor("minecraft:water_cauldron", PLAINS));
+            assertColor(Color.LIME, icons.findColor("minecraft:potted_fern", PLAINS));
+        }
+    }
+
+    @Test
+    public void leavesBlocksUntintedWhenTheBiomesCannotBeRead() throws IOException {
+        blockstate("grass_block", STONE_STATE);
+        model("stone", """
+            {"textures": {"all": "block/stone"}}""");
+        texture("stone", 1, 1, 0xFF808080);
+        try (BlockIcons icons = open()) {
+            assertColor(Color.web("#808080"), icons.findColor("minecraft:grass_block", PLAINS));
+        }
+    }
+
+    @Test
+    public void readsTheBlocksOfModsFromTheirFolders() throws IOException {
+        model("cube_all", """
+            {"textures": {"particle": "#all"}}""");
+        Path assets = tempDirectory.resolve("mod/assets/testmod");
+        Files.createDirectories(assets.resolve("blockstates"));
+        Files.writeString(assets.resolve("blockstates/leaves.json"), """
+            {"variants": {"": {"model": "testmod:block/leaves"}}}""");
+        Files.createDirectories(assets.resolve("models/block"));
+        Files.writeString(assets.resolve("models/block/leaves.json"), """
+            {"parent": "minecraft:block/cube_all", "textures": {"all": "testmod:block/leaves"}}""");
+        Files.createDirectories(assets.resolve("textures/block"));
+        Files.write(assets.resolve("textures/block/leaves.png"), png(1, 1, 0xFFFF00FF));
+        try (BlockIcons icons = open()) {
+            assertEquals(Color.MAGENTA, icons.findIcon("testmod:leaves").getPixelReader().getColor(0, 0));
+            assertColor(Color.MAGENTA, icons.findColor("testmod:leaves", PLAINS));
         }
     }
 
@@ -201,8 +260,8 @@ public class BlockIconsTest {
             {"textures": {"all": "block/stone"}}""");
         texture("stone", 1, 1, 0);
         try (BlockIcons icons = open()) {
-            assertNull(icons.findColor("somemod:machine"));
-            assertEquals(Color.TRANSPARENT, icons.findColor("stone"));
+            assertNull(icons.findColor("somemod:machine", PLAINS));
+            assertEquals(Color.TRANSPARENT, icons.findColor("stone", PLAINS));
         }
     }
 
@@ -238,15 +297,28 @@ public class BlockIconsTest {
             }
         }
 
-        return new BlockIcons(jar);
+        return new BlockIcons(jar, List.of(tempDirectory.resolve("mod")));
+    }
+
+    private void biome(String name, String grass, String foliage, String water) {
+        files.put("data/minecraft/worldgen/biome/" + name + ".json",
+            """
+                {"temperature": 1, "downfall": 1, "effects":
+                {"grass_color": "%s", "foliage_color": "%s", "dry_foliage_color": "#0a0b0c", "water_color": "%s"}}"""
+                .formatted(grass, foliage, water)
+                .getBytes(StandardCharsets.UTF_8));
     }
 
     private void texture(String name, int width, int height, int... pixels) throws IOException {
+        files.put("assets/minecraft/textures/block/" + name + ".png", png(width, height, pixels));
+    }
+
+    private static byte[] png(int width, int height, int... pixels) throws IOException {
         var image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
         image.setRGB(0, 0, width, height, pixels, 0, width);
         var output = new ByteArrayOutputStream();
         assertTrue(ImageIO.write(image, "png", output));
-        files.put("assets/minecraft/textures/block/" + name + ".png", output.toByteArray());
+        return output.toByteArray();
     }
 
     private static void assertColor(Color expected, Color actual) {

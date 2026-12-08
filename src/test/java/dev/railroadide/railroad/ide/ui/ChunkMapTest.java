@@ -30,6 +30,9 @@ public class ChunkMapTest {
         "minecraft:stone", Color.gray(0.4),
         "minecraft:dirt", Color.gray(0.6),
         "minecraft:water", Color.gray(0.5));
+    private static final Map<String, Color> BIOMES = Map.of(
+        "minecraft:plains", Color.gray(0.3),
+        "minecraft:savanna", Color.gray(0.7));
 
     @TempDir
     public Path tempDirectory;
@@ -76,6 +79,21 @@ public class ChunkMapTest {
     public void drawsUnknownBlocksInGray() {
         Image image = map.draw(at(0, 0), chunk(flat(1), null, "somemod:machine"));
         assertEquals(Color.GRAY, image.getPixelReader().getColor(0, 0));
+    }
+
+    @Test
+    public void colorsBlocksByTheirBiome() {
+        NbtTag plains = chunk(flat(1), null, "minecraft:grass_block");
+        assertBrightness(0.3, map.draw(at(0, 0), plains), 0, 0);
+
+        CompoundTag entries = (CompoundTag) plains.children().get("");
+        CompoundTag section = (CompoundTag) ((ListTag) entries.entries().get("sections")).get(0);
+        Map<String, NbtTag> withBiome = new HashMap<>(section.entries());
+        withBiome.put("biomes", new CompoundTag(Map.of("palette",
+            new ListTag((byte) 8, List.of(new StringTag("minecraft:savanna"))))));
+        Map<String, NbtTag> savanna = new HashMap<>(entries.entries());
+        savanna.put("sections", new ListTag((byte) 10, List.of(new CompoundTag(withBiome))));
+        assertBrightness(0.7, map.draw(at(1, 0), root(savanna)), 0, 0);
     }
 
     @Test
@@ -185,12 +203,12 @@ public class ChunkMapTest {
 
     private static class FixedColors extends BlockIcons {
         private FixedColors(Path jar) throws IOException {
-            super(jar);
+            super(jar, List.of());
         }
 
         @Override
-        public synchronized Color findColor(String block) {
-            return COLORS.get(block);
+        public synchronized Color findColor(String block, String biome) {
+            return block.equals("minecraft:grass_block") ? BIOMES.get(biome) : COLORS.get(block);
         }
     }
 }

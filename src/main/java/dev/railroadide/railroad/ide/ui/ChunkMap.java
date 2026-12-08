@@ -4,6 +4,7 @@ import dev.railroadide.railroad.minecraft.nbt.tag.NbtTag;
 import dev.railroadide.railroad.minecraft.nbt.tag.impl.*;
 import dev.railroadide.railroad.minecraft.region.Heightmap;
 import dev.railroadide.railroad.minecraft.region.RegionChunk;
+import dev.railroadide.railroad.minecraft.region.RegionFile;
 import dev.railroadide.railroad.minecraft.region.SectionBlocks;
 import javafx.scene.image.Image;
 import javafx.scene.image.WritableImage;
@@ -18,7 +19,9 @@ import java.util.Map;
  * and water gets darker with its depth.
  */
 public final class ChunkMap {
-    private final int[][] mapHeights = new int[512][512];
+    private static final int MAP_SIZE = RegionFile.REGION_WIDTH * SectionBlocks.SIZE;
+
+    private final int[][] mapHeights = new int[MAP_SIZE][MAP_SIZE];
     private final BlockIcons icons;
 
     /**
@@ -32,7 +35,7 @@ public final class ChunkMap {
 
     /**
      * Draws a chunk. The shading of its northern edge depends on the chunk to the north, so that one must be drawn
-     * first. The chunks of a {@link dev.railroadide.railroad.minecraft.region.RegionFile} are already in that order.
+     * first. The chunks of a {@link RegionFile} are already in that order.
      *
      * @param regionChunk chunk to draw, which gives its position in the region
      * @param root parsed NBT of the chunk
@@ -43,45 +46,48 @@ public final class ChunkMap {
             || !(chunk.get("yPos") instanceof IntTag(int lowestSection))
             || !(chunk.get("sections") instanceof ListTag sections)
             || !(chunk.get("Heightmaps") instanceof CompoundTag(Map<String, NbtTag> heightmap))
-            || !(heightmap.get("WORLD_SURFACE") instanceof LongArrayTag(long[] longs))
-            || longs.length != 37)
+            || !(heightmap.get("WORLD_SURFACE") instanceof LongArrayTag(long[] longs)))
+            return null;
+
+        int[] heights = Heightmap.unpack(longs);
+        if (heights == null)
             return null;
 
         Map<Integer, CompoundTag> sectionsByY = new HashMap<>();
         for (NbtTag tag : sections.entries()) {
-            if (tag instanceof CompoundTag section && section.entries().get("Y") instanceof ByteTag(byte sectionY)) {
-                sectionsByY.put((int) sectionY, section);
+            if (tag instanceof CompoundTag section && section.entries().get("Y") instanceof ByteTag(byte position)) {
+                sectionsByY.put((int) position, section);
             }
         }
 
         int[] floors = heightmap.get("OCEAN_FLOOR") instanceof LongArrayTag(long[] floorLongs)
-            && floorLongs.length == 37
-                ? Heightmap.unpack(floorLongs)
-                : null;
+            ? Heightmap.unpack(floorLongs)
+            : null;
 
-        int[] heights = Heightmap.unpack(longs);
-        var image = new WritableImage(16, 16);
-        for (int x = 0; x < 16; x++) {
-            for (int z = 0; z < 16; z++) {
-                int height = heights[x + z * 16];
-                int mapX = regionChunk.localX() * 16 + x;
-                int mapZ = regionChunk.localZ() * 16 + z;
+        var image = new WritableImage(SectionBlocks.SIZE, SectionBlocks.SIZE);
+        for (int x = 0; x < SectionBlocks.SIZE; x++) {
+            for (int z = 0; z < SectionBlocks.SIZE; z++) {
+                int height = heights[x + z * SectionBlocks.SIZE];
+                int mapX = regionChunk.localX() * SectionBlocks.SIZE + x;
+                int mapZ = regionChunk.localZ() * SectionBlocks.SIZE + z;
                 mapHeights[mapX][mapZ] = height;
 
-                int y = lowestSection * 16 + height - 1;
-                CompoundTag section = sectionsByY.get(Math.floorDiv(y, 16));
+                int y = lowestSection * SectionBlocks.SIZE + height - 1;
+                CompoundTag section = sectionsByY.get(Math.floorDiv(y, SectionBlocks.SIZE));
                 if (section == null)
                     continue;
 
-                String block = SectionBlocks.find(section, x, Math.floorMod(y, 16), z);
-                Color color = block == null ? null : icons.findColor(block);
+                int sectionY = Math.floorMod(y, SectionBlocks.SIZE);
+                String block = SectionBlocks.find(section, x, sectionY, z);
+                String biome = SectionBlocks.findBiome(section, x, sectionY, z);
+                Color color = block == null ? null : icons.findColor(block, biome == null ? "minecraft:plains" : biome);
                 if (color == null) {
                     color = Color.GRAY;
                 }
 
                 int north = mapZ == 0 ? 0 : mapHeights[mapX][mapZ - 1];
                 if (floors != null && "minecraft:water".equals(block)) {
-                    color = shadeWater(color, height - floors[x + z * 16]);
+                    color = shadeWater(color, height - floors[x + z * SectionBlocks.SIZE]);
                 } else {
                     color = shade(color, height, north);
                 }
