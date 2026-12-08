@@ -36,6 +36,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -241,6 +242,33 @@ public class ModFacetDetectionTest {
         models.cached = model(module(""), module("broken"),
             module("custom", List.of(resources("testmod", "other"), resources("main", "custom/assets"))));
         assertEquals("custom", fabric().getModId());
+    }
+
+    @Test
+    public void listsTheResourceDirectoriesThatContainAssets() throws Exception {
+        write("src/main/resources/assets/mod/a.json", "{}");
+        write("src/main/generated/assets/mod/a.json", "{}");
+        write("src/client/resources/fabric.mod.json", "{}");
+        write("other/src/generated/resources/assets/mod/a.json", "{}");
+        assertEquals(List.of("src/main/resources", "src/main/generated", "other/src/generated/resources"),
+            assetDirectories());
+
+        write("custom/assets/mod/a.json", "{}");
+        write("empty/a.json", "{}");
+        models.cached = model(module("", List.of(resources("main", "src/main/resources"), resources("main", "custom"),
+            resources("main", "empty"))));
+        assertEquals(List.of("src/main/resources", "src/main/generated", "custom"), assetDirectories());
+    }
+
+    private List<String> assetDirectories() throws Exception {
+        List<String> paths = new ArrayList<>();
+        for (ModModule module : ModModule.of(project)) {
+            for (Path path : module.assetDirectories()) {
+                paths.add(directory.toRealPath().relativize(path.toRealPath()).toString().replace('\\', '/'));
+            }
+        }
+
+        return paths;
     }
 
     @Test

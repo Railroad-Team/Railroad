@@ -83,3 +83,8 @@
 .nbt-viewer .nbt-row .nbt-edit-error {
     -fx-text-fill: -color-danger-fg;
 }
+
+.nbt-viewer .nbt-row .nbt-annotation {
+    -fx-text-fill: -color-fg-subtle;
+    -fx-font-style: italic;
+}

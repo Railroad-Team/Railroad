@@ -1,6 +1,7 @@
 package dev.railroadide.railroad.ide.language;
 
 import dev.railroadide.railroad.ide.language.impl.*;
+
 import java.util.List;
 
 /**
@@ -12,7 +13,8 @@ public final class LanguageSupports {
         new SnbtLanguageSupport(),
         PlainTextLanguageSupport.INSTANCE,
         ImageLanguageSupport.INSTANCE,
-        NbtLanguageSupport.INSTANCE);
+        NbtLanguageSupport.INSTANCE,
+        RegionLanguageSupport.INSTANCE);
 
     private LanguageSupports() {
     }
