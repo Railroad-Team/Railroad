@@ -56,6 +56,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
@@ -134,6 +135,29 @@ public class NbtViewerPaneTest {
                 assertTrue(texts.contains("emptyCompound: 0"), texts.toString());
                 assertTrue(rows.stream().allMatch(row -> row.getChildren().getFirst() instanceof ImageView icon
                     && icon.getImage() != null));
+                return null;
+            });
+        } finally {
+            close(view);
+        }
+    }
+
+    @Test
+    public void showsTheNotesOfTheAnnotatorAfterTheValues() throws Exception {
+        EditorOpenView view = open(Files.write(tempDirectory.resolve("level.dat"),
+            fixture("all_tags.uncompressed.nbt")));
+        try {
+            onFxThread(() -> {
+                NbtViewerPane pane = show(view);
+                assertTrue(pane.lookupAll(".test-note").isEmpty());
+                pane.setAnnotator((path, tag) -> path.isEmpty() || path.equals(List.of("byteMin"))
+                    ? NbtTag.defaultRender(path + " " + tag.getClass().getSimpleName(), "test-note")
+                    : null);
+                layout(pane);
+                assertEquals(Set.of("[] CompoundTag", "[byteMin] ByteTag"), pane.lookupAll(".test-note").stream()
+                    .map(note -> ((Label) note).getText()).collect(Collectors.toSet()));
+                assertTrue(pane.lookupAll(".test-note").stream()
+                    .allMatch(note -> ((HBox) note.getParent()).getChildren().getLast() == note));
                 return null;
             });
         } finally {

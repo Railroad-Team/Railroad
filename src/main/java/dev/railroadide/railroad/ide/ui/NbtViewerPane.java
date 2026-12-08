@@ -75,6 +75,7 @@ public class NbtViewerPane extends BorderPane implements NbtContentHost.Listener
     private @Nullable Editing editing;
     private @Nullable RowError rowError;
     private @Nullable ExternalChangeDialog externalChangeDialog;
+    private NbtAnnotator annotator = (_, _) -> null;
 
     /**
      * Creates a blank viewer. Content arrives through the {@link NbtContentHost.Listener} methods.
@@ -222,6 +223,16 @@ public class NbtViewerPane extends BorderPane implements NbtContentHost.Listener
             NbtPath path = documentPath(selected);
             insert(path.parent(), path.index() + 1, name, tag);
         }
+    }
+
+    /**
+     * Sets what adds notes to the rows, and redraws them.
+     *
+     * @param annotator creates the note for each row
+     */
+    public void setAnnotator(NbtAnnotator annotator) {
+        this.annotator = Objects.requireNonNull(annotator, "annotator");
+        treeView.refresh();
     }
 
     private ContextMenu createContextMenu() {
@@ -962,6 +973,12 @@ public class NbtViewerPane extends BorderPane implements NbtContentHost.Listener
             Node value = item.tag().render();
             if (value != null) {
                 row.getChildren().add(value);
+            }
+
+            List<String> path = path(getTreeItem());
+            Node note = annotator.annotate(path.subList(1, path.size()), item.tag());
+            if (note != null) {
+                row.getChildren().add(note);
             }
 
             if (rowError != null && rowError.item() == getTreeItem()) {

@@ -1,0 +1,30 @@
+.region-viewer {
+    -fx-background-color: -color-bg-default;
+}
+
+.region-viewer .region-viewer-split {
+    -fx-background-insets: 0;
+    -fx-padding: 0;
+}
+
+.region-viewer .region-chunk {
+    -fx-background-color: -color-bg-subtle;
+}
+
+.region-viewer .region-chunk-stored {
+    -fx-background-color: -color-success-emphasis;
+    -fx-cursor: hand;
+}
+
+.region-viewer .region-chunk-stored:selected {
+    -fx-background-color:
+        -color-fg-default,
+        -color-success-emphasis;
+    -fx-background-insets: 0, 2;
+}
+
+.region-viewer .region-viewer-message {
+    -fx-padding: 1.5em;
+    -fx-text-fill: -color-fg-muted;
+    -fx-font-size: 1.1em;
+}
