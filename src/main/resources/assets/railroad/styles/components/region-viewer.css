@@ -38,3 +38,12 @@
     -fx-border-color: -color-fg-default;
     -fx-border-width: 2;
 }
+
+.region-viewer .region-chunk-stored:dimmed {
+    -fx-opacity: 0.25;
+}
+
+.region-viewer .region-chunk-drawn:dimmed {
+    -fx-background-color: rgba(0, 0, 0, 0.75);
+    -fx-opacity: 1;
+}

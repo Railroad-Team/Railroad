@@ -685,6 +685,7 @@ railroad.region.viewer.heightmap=%s to %s blocks above the bottom of the world
 railroad.region.viewer.download=Download Minecraft %s to show block icons
 railroad.region.viewer.downloading=Downloading Minecraft
 railroad.region.viewer.download_failed=The download failed. Check your connection and try again.
+railroad.region.viewer.search=Search for a block
 railroad.snbt.editor.layout.text=Text
 railroad.snbt.editor.layout.split=Text and Tree
 railroad.snbt.editor.layout.tree=Tree

@@ -1,10 +1,15 @@
 package dev.railroadide.railroad.minecraft.region;
 
 import dev.railroadide.railroad.minecraft.nbt.tag.NbtTag;
-import dev.railroadide.railroad.minecraft.nbt.tag.impl.*;
+import dev.railroadide.railroad.minecraft.nbt.tag.impl.CompoundTag;
+import dev.railroadide.railroad.minecraft.nbt.tag.impl.ListTag;
+import dev.railroadide.railroad.minecraft.nbt.tag.impl.LongArrayTag;
+import dev.railroadide.railroad.minecraft.nbt.tag.impl.StringTag;
 import org.jspecify.annotations.Nullable;
 
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Looks up blocks and biomes in a chunk section, which is a cube of 16 by 16 by 16 blocks.
@@ -61,6 +66,28 @@ public final class SectionBlocks {
         int paletteIndex = findPaletteIndex(entries, palette.size(), 1,
             index(x / BIOME_SIZE, y / BIOME_SIZE, z / BIOME_SIZE, BIOMES_PER_SIDE));
         return palette.get(paletteIndex) instanceof StringTag(String name) ? name : null;
+    }
+
+    /**
+     * Lists the different blocks in a section. This only reads the palette, so it is much faster than looking at every
+     * position.
+     *
+     * @param section section from the {@code sections} of a chunk
+     * @return block IDs, such as {@code minecraft:stone}, or an empty set if the section has no blocks
+     */
+    public static Set<String> list(CompoundTag section) {
+        Set<String> blocks = new HashSet<>();
+        if (section.entries().get("block_states") instanceof CompoundTag(Map<String, NbtTag> entries)
+            && entries.get("palette") instanceof ListTag palette) {
+            for (NbtTag tag : palette.entries()) {
+                if (tag instanceof CompoundTag(Map<String, NbtTag> block)
+                    && block.get("Name") instanceof StringTag(String name)) {
+                    blocks.add(name);
+                }
+            }
+        }
+
+        return blocks;
     }
 
     private static int index(int x, int y, int z, int size) {

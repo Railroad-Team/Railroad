@@ -5,14 +5,13 @@ import dev.railroadide.railroad.ide.activity.BackgroundActivities;
 import dev.railroadide.railroad.minecraft.nbt.NbtParser;
 import dev.railroadide.railroad.minecraft.nbt.io.exception.NbtParseException;
 import dev.railroadide.railroad.minecraft.nbt.tag.NbtTag;
-import dev.railroadide.railroad.minecraft.region.ClientJar;
-import dev.railroadide.railroad.minecraft.region.RegionChunk;
-import dev.railroadide.railroad.minecraft.region.RegionFile;
-import dev.railroadide.railroad.minecraft.region.SectionBlocks;
-import dev.railroadide.railroad.minecraft.region.WorldVersion;
+import dev.railroadide.railroad.minecraft.nbt.tag.impl.CompoundTag;
+import dev.railroadide.railroad.minecraft.nbt.tag.impl.ListTag;
+import dev.railroadide.railroad.minecraft.region.*;
 import dev.railroadide.railroad.plugin.spi.dto.Project;
 import dev.railroadide.railroad.project.facet.detector.ModModule;
 import dev.railroadide.railroad.ui.RRButton;
+import dev.railroadide.railroad.ui.RRTextField;
 import dev.railroadide.railroad.ui.localized.LocalizedLabel;
 import javafx.application.Platform;
 import javafx.css.PseudoClass;
@@ -33,25 +32,28 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
-import java.util.List;
+import java.util.*;
 
 /**
  * Shows the chunks of a Minecraft region file as a grid, and the NBT of the selected chunk beside it. The grid becomes
- * a map of the terrain if the client jar of the world's Minecraft version is available. The file and its chunks are
- * read in the background.
+ * a map of the terrain if the client jar of the world's Minecraft version is available. Searching for a block darkens
+ * the chunks that do not contain it. The file and its chunks are read in the background.
  */
 public class RegionViewerPane extends BorderPane {
     private static final PseudoClass SELECTED = PseudoClass.getPseudoClass("selected");
+    private static final PseudoClass DIMMED = PseudoClass.getPseudoClass("dimmed");
 
     private final NbtViewerPane viewer = new NbtViewerPane();
     private final BorderPane chunkPane = new BorderPane(viewer);
     private final GridPane grid = new GridPane();
+    private final RRTextField searchField = new RRTextField("railroad.region.viewer.search");
     private final Region[][] squares = new Region[RegionFile.REGION_WIDTH][RegionFile.REGION_WIDTH];
     private final Project project;
     private @Nullable Region selectedRegion;
     private @Nullable RegionChunk selectedChunk;
     private @Nullable BlockIcons icons;
     private List<RegionChunk> chunks = List.of();
+    private Map<RegionChunk, Set<String>> blocksByChunk = Map.of();
     private volatile boolean closed;
 
     /**
@@ -96,7 +98,14 @@ public class RegionViewerPane extends BorderPane {
             chunkPane.setTop(createDownloadBar(version));
         }
 
-        var splitPane = new SplitPane(grid, chunkPane);
+        searchField.textProperty().addListener(_ -> search());
+        Thread.ofVirtual().name("railroad-region-search").start(this::listBlocks);
+
+        var mapPane = new BorderPane(grid);
+        mapPane.setTop(searchField);
+        BorderPane.setMargin(searchField, new Insets(8));
+
+        var splitPane = new SplitPane(mapPane, chunkPane);
         splitPane.getStyleClass().add("region-viewer-split");
         splitPane.setDividerPositions(0.4);
         setCenter(splitPane);
@@ -240,6 +249,51 @@ public class RegionViewerPane extends BorderPane {
             } catch (RuntimeException exception) {
                 Railroad.LOGGER.warn("Failed to draw chunk {}, {}", chunk.localX(), chunk.localZ(), exception);
             }
+        }
+    }
+
+    private void listBlocks() {
+        Map<RegionChunk, Set<String>> found = new HashMap<>();
+        for (RegionChunk chunk : chunks) {
+            if (closed)
+                return;
+
+            if (chunk.compression() > 3)
+                continue;
+
+            try {
+                found.put(chunk, findBlocks(NbtParser.parse(chunk.data())));
+            } catch (RuntimeException exception) {
+                Railroad.LOGGER.warn("Failed to search chunk {}, {}", chunk.localX(), chunk.localZ(), exception);
+            }
+        }
+
+        Platform.runLater(() -> {
+            blocksByChunk = found;
+            search();
+        });
+    }
+
+    private static Set<String> findBlocks(NbtTag root) {
+        Set<String> blocks = new HashSet<>();
+        if (root.children().get("") instanceof CompoundTag(Map<String, NbtTag> chunk)
+            && chunk.get("sections") instanceof ListTag sections) {
+            for (NbtTag tag : sections.entries()) {
+                if (tag instanceof CompoundTag section) {
+                    blocks.addAll(SectionBlocks.list(section));
+                }
+            }
+        }
+
+        return blocks;
+    }
+
+    private void search() {
+        String text = searchField.getText().strip().toLowerCase(Locale.ROOT);
+        for (RegionChunk chunk : chunks) {
+            boolean matches = text.isEmpty() || blocksByChunk.getOrDefault(chunk, Set.of()).stream()
+                .anyMatch(block -> block.contains(text));
+            squares[chunk.localX()][chunk.localZ()].pseudoClassStateChanged(DIMMED, !matches);
         }
     }
 

@@ -15,6 +15,7 @@ import dev.railroadide.railroad.minecraft.nbt.tag.impl.LongArrayTag;
 import dev.railroadide.railroad.minecraft.nbt.tag.impl.StringTag;
 import dev.railroadide.railroad.project.RailroadProject;
 import dev.railroadide.railroad.ui.RRButton;
+import dev.railroadide.railroad.ui.RRTextField;
 import javafx.application.Platform;
 import javafx.css.PseudoClass;
 import javafx.scene.Node;
@@ -241,6 +242,53 @@ public class RegionViewerPaneTest {
                 return null;
             });
         }
+    }
+
+    @Test
+    public void darkensChunksWithoutTheSearchedBlock() throws Exception {
+        RegionViewerPane pane = open(region(
+            chunk(0, 0, 2, blocks("minecraft:stone", "minecraft:spawner")),
+            chunk(1, 0, 2, blocks("minecraft:stone", "minecraft:trial_spawner")),
+            chunk(2, 0, 2, blocks("minecraft:stone", "examplemod:ore"))));
+
+        search(pane, "stone");
+        await(() -> brightChunks(pane).equals(List.of(0, 1, 2)));
+        assertEquals(List.of(0, 1), search(pane, " Spawner "));
+        assertEquals(List.of(1), search(pane, "trial"));
+        assertEquals(List.of(2), search(pane, "examplemod:"));
+        assertEquals(List.of(), search(pane, "diamond"));
+        assertEquals(List.of(0, 1, 2), search(pane, ""));
+    }
+
+    @Test
+    public void searchesTheOtherChunksWhenSomeCannotBeRead() throws Exception {
+        RegionViewerPane pane = open(region(chunk(0, 0, 2, new byte[]{1, 2, 3}), chunk(1, 0, 4, new byte[]{1}),
+            chunk(2, 0, 2, nbt(1)), chunk(3, 0, 2, blocks("minecraft:stone"))));
+
+        search(pane, "stone");
+        await(() -> brightChunks(pane).equals(List.of(3)));
+        assertEquals(List.of(0, 1, 2, 3), search(pane, ""));
+    }
+
+    private static List<Integer> search(RegionViewerPane pane, String text) throws Exception {
+        return onFxThread(() -> {
+            assertInstanceOf(RRTextField.class, pane.lookup(".rr-text-field")).setText(text);
+            return brightChunks(pane);
+        });
+    }
+
+    private static List<Integer> brightChunks(RegionViewerPane pane) {
+        return pane.lookupAll(".region-chunk-stored").stream()
+            .filter(square -> !square.getPseudoClassStates().contains(PseudoClass.getPseudoClass("dimmed")))
+            .map(GridPane::getColumnIndex).sorted().toList();
+    }
+
+    private static byte[] blocks(String... names) throws IOException {
+        List<NbtTag> sections = Arrays.stream(names).<NbtTag>map(name -> new CompoundTag(Map.of("block_states",
+            new CompoundTag(Map.of("palette", new ListTag((byte) 10,
+                List.of(new CompoundTag(Map.of("Name", new StringTag(name))))))))))
+            .toList();
+        return encode(Map.of("sections", new ListTag((byte) 10, sections)));
     }
 
     private static boolean isDrawn(Node square) {

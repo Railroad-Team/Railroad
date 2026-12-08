@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -90,10 +91,21 @@ public class SectionBlocksTest {
     }
 
     @Test
+    public void listsEachBlockInThePaletteOnce() {
+        var palette = new ListTag((byte) 10, List.of(
+            new CompoundTag(Map.of("Name", new StringTag("stairs"), "Properties", new CompoundTag(Map.of()))),
+            new CompoundTag(Map.of("Name", new StringTag("stairs"))),
+            new CompoundTag(Map.of("Name", new StringTag("stone")))));
+        assertEquals(Set.of("stairs", "stone"), SectionBlocks.list(section(Map.of("palette", palette))));
+    }
+
+    @Test
     public void findsNothingInASectionWithoutBlocksOrBiomes() {
         assertNull(SectionBlocks.find(new CompoundTag(Map.of()), 0, 0, 0));
         assertNull(SectionBlocks.find(section(Map.of()), 0, 0, 0));
         assertNull(SectionBlocks.findBiome(section(Map.of()), 0, 0, 0));
+        assertEquals(Set.of(), SectionBlocks.list(new CompoundTag(Map.of())));
+        assertEquals(Set.of(), SectionBlocks.list(section(Map.of())));
     }
 
     private static CompoundTag section(Map<String, NbtTag> blockStates) {
