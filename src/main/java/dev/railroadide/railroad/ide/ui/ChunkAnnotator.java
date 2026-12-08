@@ -2,6 +2,7 @@ package dev.railroadide.railroad.ide.ui;
 
 import dev.railroadide.railroad.minecraft.nbt.tag.NbtTag;
 import dev.railroadide.railroad.minecraft.nbt.tag.impl.*;
+import dev.railroadide.railroad.minecraft.region.Heightmap;
 import javafx.geometry.Pos;
 import javafx.geometry.Rectangle2D;
 import javafx.scene.Node;
@@ -72,13 +73,7 @@ public class ChunkAnnotator implements NbtAnnotator {
         if (longs.length != 37)
             return null;
 
-        int[] heights = new int[256];
-        for (int index = 0; index < heights.length; index++) {
-            long packed = longs[index / 7]; // which long its in
-            int shift = (index % 7) * 9; // how far along to shift to get the 9 bits we want
-            int height = (int) ((packed >> shift) & 0x1FF); // get the 9 bits and mask out the rest
-            heights[index] = height;
-        }
+        int[] heights = Heightmap.unpack(longs);
 
         int lowest = Integer.MAX_VALUE;
         int highest = Integer.MIN_VALUE;

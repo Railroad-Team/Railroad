@@ -2,6 +2,7 @@ package dev.railroadide.railroad.ide.ui;
 
 import javafx.application.Platform;
 import javafx.scene.image.Image;
+import javafx.scene.paint.Color;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -15,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -26,6 +28,8 @@ import static org.junit.jupiter.api.Assertions.*;
 public class BlockIconsTest {
     private static final String STONE_STATE = """
         {"variants": {"": {"model": "minecraft:block/stone"}}}""";
+
+    private static final List<String> KEYS = List.of("all", "side", "particle", "top");
 
     @TempDir
     public Path tempDirectory;
@@ -66,7 +70,7 @@ public class BlockIconsTest {
     }
 
     @Test
-    public void choosesTheSideBeforeTheEnds() throws IOException {
+    public void choosesTheFirstKeyThatHasATexture() throws IOException {
         blockstate("stone", STONE_STATE);
         model("stone", """
             {"textures": {"top": "block/top", "bottom": "block/bottom", "side": "block/side"}}""");
@@ -123,7 +127,7 @@ public class BlockIconsTest {
         blockstate("stone", STONE_STATE);
         model("stone", """
             {"textures": {"all": "block/stone"}}""");
-        files.put("assets/minecraft/textures/block/stone.png", png(16, 32));
+        texture("stone", 16, 32, new int[16 * 32]);
         try (BlockIcons icons = open()) {
             Image icon = icons.findIcon("minecraft:stone");
             assertNotNull(icon);
@@ -150,17 +154,70 @@ public class BlockIconsTest {
     }
 
     @Test
+    public void showsTheSideAsTheIconAndTheTopOnMaps() throws IOException {
+        blockstate("stone", STONE_STATE);
+        model("stone", """
+            {"textures": {"top": "block/top", "bottom": "block/bottom", "side": "block/side"}}""");
+        texture("top", 1, 1, 0xFFFF0000);
+        texture("bottom", 1, 1, 0xFF00FF00);
+        texture("side", 1, 1, 0xFF0000FF);
+        try (BlockIcons icons = open()) {
+            assertEquals(Color.BLUE, icons.findIcon("stone").getPixelReader().getColor(0, 0));
+            assertEquals(Color.RED, icons.findColor("stone"));
+        }
+    }
+
+    @Test
+    public void averagesTheVisiblePixelsOfTheFirstFrame() throws IOException {
+        blockstate("stone", STONE_STATE);
+        model("stone", """
+            {"textures": {"all": "block/stone"}}""");
+        texture("stone", 2, 4, 0xFFFF0000, 0xFF0000FF, 0, 0, 0xFF00FF00, 0xFF00FF00, 0xFF00FF00, 0xFF00FF00);
+        try (BlockIcons icons = open()) {
+            assertColor(Color.color(0.5, 0, 0.5), icons.findColor("stone"));
+        }
+    }
+
+    @Test
+    public void tintsTheGrayTexturesOfPlantsAndWater() throws IOException {
+        for (String block : List.of("grass_block", "water", "stone")) {
+            blockstate(block, STONE_STATE);
+        }
+
+        model("stone", """
+            {"textures": {"all": "block/stone"}}""");
+        texture("stone", 1, 1, 0xFFFFFFFF);
+        try (BlockIcons icons = open()) {
+            assertColor(Color.web("#91bd59"), icons.findColor("minecraft:grass_block"));
+            assertColor(Color.web("#3f76e4"), icons.findColor("minecraft:water"));
+            assertColor(Color.WHITE, icons.findColor("minecraft:stone"));
+        }
+    }
+
+    @Test
+    public void hasNoColorForUnknownOrInvisibleBlocks() throws IOException {
+        blockstate("stone", STONE_STATE);
+        model("stone", """
+            {"textures": {"all": "block/stone"}}""");
+        texture("stone", 1, 1, 0);
+        try (BlockIcons icons = open()) {
+            assertNull(icons.findColor("somemod:machine"));
+            assertEquals(Color.TRANSPARENT, icons.findColor("stone"));
+        }
+    }
+
+    @Test
     public void releasesTheJarWhenClosed() throws IOException {
         blockstate("stone", STONE_STATE);
         BlockIcons icons = open();
         icons.close();
-        assertThrows(IllegalStateException.class, () -> icons.findTexture("stone"));
+        assertThrows(IllegalStateException.class, () -> icons.findTexture("stone", KEYS));
         assertNull(icons.findIcon("stone"));
     }
 
     private void assertTexture(String expected, String block) throws IOException {
         try (BlockIcons icons = open()) {
-            assertEquals(expected, icons.findTexture(block));
+            assertEquals(expected, icons.findTexture(block, KEYS));
         }
     }
 
@@ -184,9 +241,17 @@ public class BlockIconsTest {
         return new BlockIcons(jar);
     }
 
-    private static byte[] png(int width, int height) throws IOException {
+    private void texture(String name, int width, int height, int... pixels) throws IOException {
+        var image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+        image.setRGB(0, 0, width, height, pixels, 0, width);
         var output = new ByteArrayOutputStream();
-        assertTrue(ImageIO.write(new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB), "png", output));
-        return output.toByteArray();
+        assertTrue(ImageIO.write(image, "png", output));
+        files.put("assets/minecraft/textures/block/" + name + ".png", output.toByteArray());
+    }
+
+    private static void assertColor(Color expected, Color actual) {
+        assertEquals(expected.getRed(), actual.getRed(), 0.01);
+        assertEquals(expected.getGreen(), actual.getGreen(), 0.01);
+        assertEquals(expected.getBlue(), actual.getBlue(), 0.01);
     }
 }

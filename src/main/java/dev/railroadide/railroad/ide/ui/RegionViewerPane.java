@@ -5,10 +5,7 @@ import dev.railroadide.railroad.ide.activity.BackgroundActivities;
 import dev.railroadide.railroad.minecraft.nbt.NbtParser;
 import dev.railroadide.railroad.minecraft.nbt.io.exception.NbtParseException;
 import dev.railroadide.railroad.minecraft.nbt.tag.NbtTag;
-import dev.railroadide.railroad.minecraft.region.ClientJar;
-import dev.railroadide.railroad.minecraft.region.RegionChunk;
-import dev.railroadide.railroad.minecraft.region.RegionFile;
-import dev.railroadide.railroad.minecraft.region.WorldVersion;
+import dev.railroadide.railroad.minecraft.region.*;
 import dev.railroadide.railroad.ui.RRButton;
 import dev.railroadide.railroad.ui.localized.LocalizedLabel;
 import javafx.application.Platform;
@@ -17,6 +14,8 @@ import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.Label;
 import javafx.scene.control.SplitPane;
+import javafx.scene.image.Image;
+import javafx.scene.image.ImageView;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
@@ -28,20 +27,25 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.List;
 
 /**
- * Shows the chunks of a Minecraft region file as a grid, and the NBT of the selected chunk beside it. The file and its
- * chunks are read in the background.
+ * Shows the chunks of a Minecraft region file as a grid, and the NBT of the selected chunk beside it. The grid becomes
+ * a map of the terrain if the client jar of the world's Minecraft version is available. The file and its chunks are
+ * read in the background.
  */
 public class RegionViewerPane extends BorderPane {
     private static final PseudoClass SELECTED = PseudoClass.getPseudoClass("selected");
 
     private final NbtViewerPane viewer = new NbtViewerPane();
     private final BorderPane chunkPane = new BorderPane(viewer);
-    private @Nullable Region selectedSquare;
+    private final GridPane grid = new GridPane();
+    private final Region[][] squares = new Region[32][32];
+    private @Nullable Region selectedRegion;
     private @Nullable RegionChunk selectedChunk;
     private @Nullable BlockIcons icons;
-    private boolean closed;
+    private List<RegionChunk> chunks = List.of();
+    private volatile boolean closed;
 
     /**
      * Creates a viewer and starts reading the file. The viewer is blank until the file is read.
@@ -66,12 +70,13 @@ public class RegionViewerPane extends BorderPane {
     }
 
     private void showRegion(RegionFile regionFile, @Nullable BlockIcons icons, @Nullable String version) {
+        fillGrid(regionFile);
         setIcons(icons);
         if (icons == null && version != null) {
             chunkPane.setTop(createDownloadBar(version));
         }
 
-        var splitPane = new SplitPane(createGrid(regionFile), chunkPane);
+        var splitPane = new SplitPane(grid, chunkPane);
         splitPane.getStyleClass().add("region-viewer-split");
         splitPane.setDividerPositions(0.4);
         setCenter(splitPane);
@@ -137,13 +142,10 @@ public class RegionViewerPane extends BorderPane {
         });
     }
 
-    private GridPane createGrid(RegionFile regionFile) {
-        var grid = new GridPane();
-        grid.setHgap(1);
-        grid.setVgap(1);
+    private void fillGrid(RegionFile regionFile) {
+        chunks = regionFile.chunks();
         grid.setAlignment(Pos.CENTER);
 
-        Region[][] squares = new Region[32][32];
         for (int x = 0; x < squares.length; x++) {
             for (int z = 0; z < squares[x].length; z++) {
                 var square = new Region();
@@ -162,17 +164,15 @@ public class RegionViewerPane extends BorderPane {
                 showChunk(chunk);
             });
         }
-
-        return grid;
     }
 
     private void select(Region square) {
-        if (selectedSquare != null) {
-            selectedSquare.pseudoClassStateChanged(SELECTED, false);
+        if (selectedRegion != null) {
+            selectedRegion.pseudoClassStateChanged(SELECTED, false);
         }
 
         square.pseudoClassStateChanged(SELECTED, true);
-        selectedSquare = square;
+        selectedRegion = square;
     }
 
     /**
@@ -197,6 +197,37 @@ public class RegionViewerPane extends BorderPane {
 
         icons = loaded;
         viewer.setAnnotator(new ChunkAnnotator(loaded));
+
+        if (loaded != null) {
+            Thread.ofVirtual().name("railroad-region-map").start(() -> drawChunks(loaded));
+        }
+    }
+
+    private void drawChunks(BlockIcons icons) {
+        var map = new ChunkMap(icons);
+        for (RegionChunk chunk : chunks) {
+            if (closed)
+                return;
+
+            if (chunk.compression() > 3)
+                continue; // TODO: we can't read these yet
+
+            try {
+                Image image = map.draw(chunk, NbtParser.parse(chunk.data()));
+                if (image != null) {
+                    Platform.runLater(() -> showImage(chunk, image));
+                }
+            } catch (RuntimeException exception) {
+                Railroad.LOGGER.warn("Failed to draw chunk {}, {}", chunk.localX(), chunk.localZ(), exception);
+            }
+        }
+    }
+
+    private void showImage(RegionChunk chunk, Image image) {
+        var view = new ImageView(image);
+        grid.add(view, chunk.localX(), chunk.localZ());
+        view.toBack();
+        squares[chunk.localX()][chunk.localZ()].getStyleClass().add("region-chunk-drawn");
     }
 
     private static @Nullable Label describeUnsupported(RegionChunk chunk) {

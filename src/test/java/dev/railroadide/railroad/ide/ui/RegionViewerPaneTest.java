@@ -9,6 +9,7 @@ import dev.railroadide.railroad.minecraft.nbt.tag.NbtTag;
 import dev.railroadide.railroad.minecraft.nbt.tag.impl.ByteTag;
 import dev.railroadide.railroad.minecraft.nbt.tag.impl.CompoundTag;
 import dev.railroadide.railroad.minecraft.nbt.tag.impl.IntTag;
+import dev.railroadide.railroad.minecraft.nbt.tag.impl.ListTag;
 import dev.railroadide.railroad.minecraft.nbt.tag.impl.LongArrayTag;
 import dev.railroadide.railroad.minecraft.nbt.tag.impl.StringTag;
 import dev.railroadide.railroad.ui.RRButton;
@@ -17,6 +18,7 @@ import javafx.css.PseudoClass;
 import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.Label;
+import javafx.scene.image.ImageView;
 import javafx.scene.input.MouseButton;
 import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.GridPane;
@@ -29,6 +31,7 @@ import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
@@ -188,14 +191,60 @@ public class RegionViewerPaneTest {
         BlockIcons late = emptyIcons("late.jar");
         onFxThread(() -> {
             setIcons(pane, shown);
-            assertNull(shown.findTexture("stone"));
+            assertNull(shown.findTexture("stone", List.of("all")));
             pane.close();
             setIcons(pane, late);
             return null;
         });
 
-        assertThrows(IllegalStateException.class, () -> shown.findTexture("stone"));
-        assertThrows(IllegalStateException.class, () -> late.findTexture("stone"));
+        assertThrows(IllegalStateException.class, () -> shown.findTexture("stone", List.of("all")));
+        assertThrows(IllegalStateException.class, () -> late.findTexture("stone", List.of("all")));
+    }
+
+    @Test
+    public void drawsFinishedChunksAndStillOpensThem() throws Exception {
+        var palette = new ListTag((byte) 10, List.of(new CompoundTag(Map.of("Name", new StringTag("stone")))));
+        var section = new CompoundTag(Map.of("Y", new ByteTag((byte) 0),
+            "block_states", new CompoundTag(Map.of("palette", palette))));
+        long[] heights = new long[37];
+        Arrays.fill(heights, 0x0040201008040201L);
+        byte[] finished = encode(Map.of("value", new IntTag(7), "yPos", new IntTag(0),
+            "sections", new ListTag((byte) 10, List.of(section)),
+            "Heightmaps", new CompoundTag(Map.of("WORLD_SURFACE", new LongArrayTag(heights)))));
+        RegionViewerPane pane = open(region(chunk(0, 0, 2, new byte[]{1, 2, 3}), chunk(1, 0, 4, new byte[]{1}),
+            chunk(2, 0, 2, nbt(1)), chunk(3, 0, 2, finished)));
+        BlockIcons icons = emptyIcons("client.jar");
+        onFxThread(() -> {
+            setIcons(pane, icons);
+            return null;
+        });
+
+        try {
+            await(() -> isDrawn(square(pane, 3, 0)));
+            onFxThread(() -> {
+                for (int x = 0; x < 3; x++) {
+                    assertFalse(isDrawn(square(pane, x, 0)));
+                }
+
+                return null;
+            });
+
+            click(pane, 3, 0);
+            await(() -> Integer.valueOf(7).equals(shownValue(pane)));
+        } finally {
+            onFxThread(() -> {
+                pane.close();
+                return null;
+            });
+        }
+    }
+
+    private static boolean isDrawn(Node square) {
+        List<Node> siblings = square.getParent().getChildrenUnmodifiable();
+        return square.getStyleClass().contains("region-chunk-drawn") && siblings.stream().anyMatch(
+            node -> node instanceof ImageView && GridPane.getColumnIndex(node).equals(GridPane.getColumnIndex(square))
+                && GridPane.getRowIndex(node).equals(GridPane.getRowIndex(square))
+                && siblings.indexOf(node) < siblings.indexOf(square));
     }
 
     private BlockIcons emptyIcons(String name) throws IOException {

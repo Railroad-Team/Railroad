@@ -28,3 +28,13 @@
     -fx-text-fill: -color-fg-muted;
     -fx-font-size: 1.1em;
 }
+
+.region-viewer .region-chunk-drawn {
+    -fx-background-color: transparent;
+}
+
+.region-viewer .region-chunk-drawn:selected {
+    -fx-background-color: transparent;
+    -fx-border-color: -color-fg-default;
+    -fx-border-width: 2;
+}
